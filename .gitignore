@@ -1,0 +1,26 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# Rendus et exports
+*.mp4
+*.mov
+*.webm
+stills/
+/out/
+
+# Golden tests : sorties temporaires (les références restent versionnées)
+**/golden/*.actual.png
+**/golden/*.diff.png
+
+# Éditeurs / système
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# Packaging Arch
+packaging/arch/pkg/
+packaging/arch/src/
+packaging/arch/kinetik-git/
+packaging/arch/*.pkg.tar.*
