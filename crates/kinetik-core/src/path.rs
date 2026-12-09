@@ -43,11 +43,12 @@ impl Vertex {
 /// Un segment cubique absolu `[p0, c0, c1, p1]`.
 pub type CubicSegment = [DVec2; 4];
 
-/// Chemin Bézier (ouvert ou fermé).
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+/// Chemin Bézier (ouvert ou fermé), un seul contour.
+///
+/// Sérialisé en données de chemin SVG (`"M20 40 C140 10 300 0 330 30 Z"`), cf. [`crate::path_svg`].
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Path {
     pub vertices: Vec<Vertex>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub closed: bool,
 }
 

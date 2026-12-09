@@ -75,21 +75,7 @@
                 name: "trait",
                 items: [
                   Path(
-                    path: Static((
-                      vertices: [
-                        (
-                          point: (20.0, 40.0),
-                          out_tangent: (120.0, -30.0),
-                        ),
-                        (
-                          point: (330.0, 30.0),
-                          in_tangent: (-30.0, -30.0),
-                        ),
-                        (
-                          point: (340.0, 150.0),
-                        ),
-                      ],
-                    )),
+                    path: Static("M20 40 C140 10 300 0 330 30 L340 150"),
                   ),
                   Stroke(
                     color: Static("#FF7300"),

@@ -9,6 +9,7 @@ pub mod ease;
 pub mod format;
 pub mod layer;
 pub mod path;
+pub mod path_svg;
 pub mod project;
 pub mod property;
 pub mod time;
@@ -25,6 +26,7 @@ pub use layer::{
     TextLayer,
 };
 pub use path::{Path, Vertex};
+pub use path_svg::ParsePathError;
 pub use project::{Asset, Project};
 pub use property::{Keyframe, Property};
 pub use time::{FrameRate, Tempo, resolve_time};
