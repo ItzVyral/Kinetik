@@ -1,0 +1,43 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "GPL-3.0-or-later"
+repository = "https://example.invalid/kinetik"
+authors = ["Kinetik contributors"]
+
+[workspace.dependencies]
+kinetik-core = { path = "crates/kinetik-core" }
+kinetik-anim = { path = "crates/kinetik-anim" }
+kinetik-text = { path = "crates/kinetik-text" }
+kinetik-shapes = { path = "crates/kinetik-shapes" }
+kinetik-render = { path = "crates/kinetik-render" }
+kinetik-audio = { path = "crates/kinetik-audio" }
+kinetik-expr = { path = "crates/kinetik-expr" }
+kinetik-export = { path = "crates/kinetik-export" }
+kinetik-io = { path = "crates/kinetik-io" }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+# CLAUDE.md : pas de unwrap() dans le code applicatif (autorisé dans les tests, cf. clippy.toml).
+unwrap_used = "deny"
+dbg_macro = "warn"
+todo = "warn"
+
+[profile.dev]
+# Les maths d'animation et le rendu sont lents en debug pur.
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
