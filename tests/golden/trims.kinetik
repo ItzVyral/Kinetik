@@ -1,0 +1,85 @@
+(
+  version: 1,
+  comps: {
+    "main": (
+      name: "Trim Paths : modes, décalage, chemins fermés",
+      size: (240, 160),
+      fps: (30, 1),
+      duration: 2.0,
+      bg: "#EFEEF1",
+      layers: [
+        (
+          name: "trims",
+          kind: Shape((
+            groups: [
+              (
+                name: "individuel",
+                items: [
+                  Path(
+                    path: "M20 25 L220 25",
+                  ),
+                  Path(
+                    path: "M20 50 L220 50",
+                  ),
+                  TrimPaths(
+                    end: 60.0,
+                    mode: Individual,
+                  ),
+                  Stroke(
+                    color: "#111113",
+                    width: 8.0,
+                    cap: Round,
+                  ),
+                ],
+              ),
+              (
+                name: "simultane",
+                items: [
+                  Path(
+                    path: "M20 80 L120 80",
+                  ),
+                  Path(
+                    path: "M130 80 L220 80",
+                  ),
+                  TrimPaths(
+                    start: 20.0,
+                    end: 70.0,
+                  ),
+                  Stroke(
+                    color: "#FF7300",
+                    width: 8.0,
+                    cap: Round,
+                  ),
+                ],
+              ),
+              (
+                name: "ferme",
+                items: [
+                  Ellipse(
+                    size: (50.0, 50.0),
+                    position: (60.0, 125.0),
+                  ),
+                  Rect(
+                    size: (60.0, 40.0),
+                    position: (170.0, 125.0),
+                  ),
+                  TrimPaths(
+                    start: 10.0,
+                    end: 65.0,
+                    offset: 200.0,
+                    mode: Individual,
+                  ),
+                  Stroke(
+                    color: "#1236FF",
+                    width: 7.0,
+                    join: Round,
+                  ),
+                ],
+              ),
+            ],
+          )),
+        ),
+      ],
+    ),
+  },
+)

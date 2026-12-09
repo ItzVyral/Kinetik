@@ -1,0 +1,79 @@
+(
+  version: 1,
+  comps: {
+    "main": (
+      name: "Étoiles, polygones et ellipses",
+      size: (240, 160),
+      fps: (30, 1),
+      duration: 2.0,
+      bg: "#EFEEF1",
+      layers: [
+        (
+          name: "stars",
+          kind: Shape((
+            groups: [
+              (
+                name: "trou",
+                items: [
+                  Ellipse(
+                    size: (30.0, 30.0),
+                    position: (180.0, 80.0),
+                  ),
+                  Fill(
+                    color: "#EFEEF1",
+                  ),
+                ],
+              ),
+              (
+                name: "etoile",
+                items: [
+                  Polystar(
+                    position: (70.0, 80.0),
+                    rotation: Animated([
+                      (
+                        t: 0.0,
+                        v: 0.0,
+                        ease_out: Bezier(
+                          influence: 80.0,
+                          speed: 0.0,
+                        ),
+                      ),
+                      (
+                        t: 1.0,
+                        v: 72.0,
+                        ease_in: Bezier(
+                          influence: 80.0,
+                          speed: 0.0,
+                        ),
+                      ),
+                    ]),
+                    outer_radius: 55.0,
+                    inner_radius: 24.0,
+                  ),
+                  Fill(
+                    color: "#FF7300",
+                  ),
+                ],
+              ),
+              (
+                name: "polygone",
+                items: [
+                  Polystar(
+                    kind: Polygon,
+                    points: 6.0,
+                    position: (180.0, 80.0),
+                    outer_radius: 48.0,
+                    outer_roundness: 40.0,
+                  ),
+                  Fill(
+                    color: "#111113",
+                  ),
+                ],
+              ),
+            ],
+          )),
+        ),
+      ],
+    ),
+  },
+)

@@ -1,0 +1,91 @@
+(
+  version: 1,
+  comps: {
+    "main": (
+      name: "Pointillés et terminaisons",
+      size: (240, 160),
+      fps: (30, 1),
+      duration: 2.0,
+      bg: "#EFEEF1",
+      layers: [
+        (
+          name: "dashes",
+          kind: Shape((
+            groups: [
+              (
+                name: "tirets",
+                items: [
+                  Path(
+                    path: "M20 30 L220 30",
+                  ),
+                  Stroke(
+                    color: "#111113",
+                    width: 10.0,
+                    dashes: [
+                      20.0,
+                      10.0,
+                    ],
+                  ),
+                ],
+              ),
+              (
+                name: "points",
+                items: [
+                  Path(
+                    path: "M20 65 L220 65",
+                  ),
+                  Stroke(
+                    color: "#FF7300",
+                    width: 12.0,
+                    cap: Round,
+                    dashes: [
+                      0.0,
+                      18.0,
+                    ],
+                  ),
+                ],
+              ),
+              (
+                name: "mixte",
+                items: [
+                  Path(
+                    path: "M20 100 L220 100",
+                  ),
+                  Stroke(
+                    color: "#1236FF",
+                    width: 8.0,
+                    cap: Square,
+                    dashes: [
+                      30.0,
+                      12.0,
+                      4.0,
+                      12.0,
+                    ],
+                    dash_offset: 5.0,
+                  ),
+                ],
+              ),
+              (
+                name: "cercle",
+                items: [
+                  Ellipse(
+                    size: (200.0, 30.0),
+                    position: (120.0, 135.0),
+                  ),
+                  Stroke(
+                    color: "#111113",
+                    width: 3.0,
+                    dashes: [
+                      8.0,
+                      5.0,
+                    ],
+                  ),
+                ],
+              ),
+            ],
+          )),
+        ),
+      ],
+    ),
+  },
+)

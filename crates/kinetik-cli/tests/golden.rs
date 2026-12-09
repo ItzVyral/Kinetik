@@ -1,0 +1,126 @@
+//! Golden tests : `kinetik-cli render --frame` sur des projets de `tests/golden/` (et
+//! `examples/`), comparés aux PNG de référence de `tests/golden/expected/`.
+//!
+//! - Régénérer les références après un changement visuel **voulu** :
+//!   `KINETIK_BLESS=1 cargo test -p kinetik-cli --test golden`, puis inspecter les images.
+//! - En cas d'échec, l'image obtenue est écrite dans `target/golden-diff/`.
+
+#![allow(clippy::unwrap_used, reason = "tests : unwrap autorisé (CLAUDE.md)")]
+
+use kinetik_export::read_png;
+use kinetik_render::{max_abs_diff, ssim};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// SSIM minimal : attrape une dérive diffuse (couleurs, fusion, anti-aliasing partout).
+const MIN_SSIM: f64 = 0.995;
+/// Écart maximal par composante (0–255) : tolère l'arrondi d'un pilote GPU à l'autre, mais un
+/// changement de géométrie local (trait décalé d'un pixel : écart ≈ 230, alors que le SSIM d'une
+/// grande image reste ≈ 0,999) échoue.
+const MAX_DIFF: u8 = 3;
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn golden(name: &str, project: &str, t: f64) {
+    let root = root();
+    let expected = root
+        .join("tests/golden/expected")
+        .join(format!("{name}.png"));
+    let out_dir = root.join("target/golden-diff");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let actual = out_dir.join(format!("{name}.png"));
+
+    let status = Command::new(env!("CARGO_BIN_EXE_kinetik-cli"))
+        .arg("render")
+        .arg(root.join(project))
+        .args(["--frame", &t.to_string(), "-o"])
+        .arg(&actual)
+        .stderr(std::process::Stdio::null())
+        .status()
+        .unwrap();
+    assert!(status.success(), "{name} : kinetik-cli a échoué");
+
+    if std::env::var_os("KINETIK_BLESS").is_some() {
+        std::fs::copy(&actual, &expected).unwrap();
+        std::fs::remove_file(&actual).unwrap();
+        return;
+    }
+    let want = read_png(&expected)
+        .unwrap_or_else(|e| panic!("{name} : référence absente ({e}) ; KINETIK_BLESS=1"));
+    let got = read_png(&actual).unwrap();
+    let diff = max_abs_diff(&want, &got).unwrap_or_else(|| panic!("{name} : tailles différentes"));
+    let s = ssim(&want, &got).unwrap();
+    assert!(
+        s >= MIN_SSIM && diff <= MAX_DIFF,
+        "{name} : SSIM {s:.5} (min {MIN_SSIM}), écart max {diff} (max {MAX_DIFF}) ; image obtenue : {}",
+        actual.display()
+    );
+    std::fs::remove_file(&actual).unwrap();
+}
+
+#[test]
+fn zigzag_trim_0() {
+    golden("zigzag-trim-0", "examples/zigzag.kinetik", 0.5);
+}
+
+/// Critère d'acceptation de la phase 2 : l'image à 50 % de l'exemple zigzag.
+#[test]
+fn zigzag_trim_50() {
+    golden("zigzag-trim-50", "examples/zigzag.kinetik", 1.5);
+}
+
+#[test]
+fn zigzag_trim_100() {
+    golden("zigzag-trim-100", "examples/zigzag.kinetik", 2.5);
+}
+
+#[test]
+fn rects() {
+    golden("rects", "tests/golden/rects.kinetik", 0.0);
+}
+
+/// Rotation animée avec easing (influence 80 %) : rendue en cours d'animation.
+#[test]
+fn stars() {
+    golden("stars", "tests/golden/stars.kinetik", 0.4);
+}
+
+#[test]
+fn dashes() {
+    golden("dashes", "tests/golden/dashes.kinetik", 0.0);
+}
+
+#[test]
+fn gradient_linear() {
+    golden(
+        "gradient-linear",
+        "tests/golden/gradient-linear.kinetik",
+        0.0,
+    );
+}
+
+#[test]
+fn gradient_radial() {
+    golden(
+        "gradient-radial",
+        "tests/golden/gradient-radial.kinetik",
+        0.0,
+    );
+}
+
+#[test]
+fn trims() {
+    golden("trims", "tests/golden/trims.kinetik", 0.0);
+}
+
+#[test]
+fn groups() {
+    golden("groups", "tests/golden/groups.kinetik", 0.0);
+}
+
+#[test]
+fn layers() {
+    golden("layers", "tests/golden/layers.kinetik", 0.0);
+}

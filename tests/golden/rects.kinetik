@@ -1,0 +1,68 @@
+(
+  version: 1,
+  comps: {
+    "main": (
+      name: "Rectangles arrondis, contours et jointures",
+      size: (240, 160),
+      fps: (30, 1),
+      duration: 2.0,
+      bg: "#EFEEF1",
+      layers: [
+        (
+          name: "rects",
+          kind: Shape((
+            groups: [
+              (
+                name: "a",
+                items: [
+                  Rect(
+                    size: (90.0, 60.0),
+                    position: (65.0, 80.0),
+                    roundness: 14.0,
+                  ),
+                  Stroke(
+                    color: "#111113",
+                    width: 6.0,
+                  ),
+                  Fill(
+                    color: "#FFD20A",
+                  ),
+                ],
+              ),
+              (
+                name: "b",
+                items: [
+                  Rect(
+                    size: (60.0, 60.0),
+                  ),
+                  Stroke(
+                    color: "#1236FF",
+                    width: 10.0,
+                    join: Bevel,
+                  ),
+                ],
+                transform: (
+                  position: (178.0, 80.0),
+                  rotation: 20.0,
+                ),
+              ),
+              (
+                name: "c",
+                items: [
+                  Path(
+                    path: "M150 140 L178 118 L206 140",
+                  ),
+                  Stroke(
+                    color: "#FF7300",
+                    width: 8.0,
+                    miter_limit: 10.0,
+                  ),
+                ],
+              ),
+            ],
+          )),
+        ),
+      ],
+    ),
+  },
+)

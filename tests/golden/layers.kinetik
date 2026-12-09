@@ -1,0 +1,117 @@
+(
+  version: 1,
+  comps: {
+    "inner": (
+      name: "Précomposition",
+      size: (80, 80),
+      fps: (30, 1),
+      duration: 2.0,
+      bg: "#00000000",
+      layers: [
+        (
+          name: "disque",
+          kind: Shape((
+            groups: [
+              (
+                name: "d",
+                items: [
+                  Ellipse(
+                    position: (40.0, 40.0),
+                  ),
+                  Fill(
+                    color: "#FFD20A",
+                  ),
+                ],
+              ),
+            ],
+          )),
+        ),
+      ],
+    ),
+    "main": (
+      name: "Calques : parentage, fusions, opacité, précomp",
+      size: (240, 160),
+      fps: (30, 1),
+      duration: 2.0,
+      bg: "#EFEEF1",
+      layers: [
+        (
+          id: 1,
+          name: "texte ignoré",
+          kind: Text((
+            text: "phase 3",
+            font: "Inter",
+            size: 40.0,
+            fill: "#111113",
+          )),
+        ),
+        (
+          id: 2,
+          name: "pré",
+          kind: Comp("inner"),
+          transform: (
+            position: (150.0, 70.0),
+            opacity: 90.0,
+          ),
+        ),
+        (
+          id: 3,
+          name: "ajout",
+          kind: Solid((
+            color: "#404040",
+            size: (60, 60),
+          )),
+          transform: (
+            position: (20.0, 20.0),
+          ),
+          blend: Add,
+        ),
+        (
+          id: 4,
+          name: "enfant",
+          kind: Solid((
+            color: "#1236FF",
+            size: (30, 30),
+          )),
+          transform: (
+            anchor: (15.0, 15.0),
+            position: (50.0, 0.0),
+          ),
+          parent: 5,
+        ),
+        (
+          id: 5,
+          name: "pivot",
+          kind: Null,
+          transform: (
+            position: (120.0, 110.0),
+            rotation: 45.0,
+          ),
+        ),
+        (
+          id: 6,
+          name: "multiplier",
+          kind: Solid((
+            color: "#FF7300",
+            size: (240, 50),
+          )),
+          transform: (
+            position: (0.0, 55.0),
+          ),
+          blend: Multiply,
+        ),
+        (
+          id: 7,
+          name: "demi",
+          kind: Solid((
+            color: "#111113",
+            size: (100, 160),
+          )),
+          transform: (
+            opacity: 50.0,
+          ),
+        ),
+      ],
+    ),
+  },
+)

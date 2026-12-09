@@ -1,0 +1,61 @@
+(
+  version: 1,
+  comps: {
+    "main": (
+      name: "Dégradés radiaux",
+      size: (240, 160),
+      fps: (30, 1),
+      duration: 2.0,
+      bg: "#EFEEF1",
+      layers: [
+        (
+          name: "rad",
+          kind: Shape((
+            groups: [
+              (
+                name: "etoile",
+                items: [
+                  Polystar(
+                    points: 8.0,
+                    position: (185.0, 80.0),
+                    outer_radius: 45.0,
+                    inner_radius: 30.0,
+                  ),
+                  GradientFill(
+                    kind: Radial,
+                    start: (185.0, 80.0),
+                    end: (230.0, 80.0),
+                    stops: [
+                      (0.0, "#FFFFFF"),
+                      (1.0, "#1236FF"),
+                    ],
+                    opacity: 70.0,
+                  ),
+                ],
+              ),
+              (
+                name: "disque",
+                items: [
+                  Ellipse(
+                    size: (140.0, 140.0),
+                    position: (90.0, 80.0),
+                  ),
+                  GradientFill(
+                    kind: Radial,
+                    start: (70.0, 60.0),
+                    end: (160.0, 60.0),
+                    stops: [
+                      (0.0, "#FFD20A"),
+                      (0.4, "#FF7300"),
+                      (1.0, "#111113"),
+                    ],
+                  ),
+                ],
+              ),
+            ],
+          )),
+        ),
+      ],
+    ),
+  },
+)

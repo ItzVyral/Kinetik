@@ -1,0 +1,49 @@
+(
+  version: 1,
+  comps: {
+    "main": (
+      name: "Zigzag orange qui se dessine",
+      size: (1920, 1080),
+      fps: (30, 1),
+      duration: 3.5,
+      bg: "#EFEEF1",
+      layers: [
+        (
+          id: 1,
+          name: "zigzag",
+          kind: Shape((
+            groups: [
+              (
+                name: "trait",
+                items: [
+                  Path(
+                    path: "M360 640 L600 400 L840 640 L1080 400 L1320 640 L1560 400",
+                  ),
+                  TrimPaths(
+                    end: Animated([
+                      (
+                        t: 0.5,
+                        v: 0.0,
+                        ease_out: Named(InOutCubic),
+                      ),
+                      (
+                        t: 2.5,
+                        v: 100.0,
+                      ),
+                    ]),
+                  ),
+                  Stroke(
+                    color: "#FF7300",
+                    width: 56.0,
+                    cap: Round,
+                    join: Round,
+                  ),
+                ],
+              ),
+            ],
+          )),
+        ),
+      ],
+    ),
+  },
+)
