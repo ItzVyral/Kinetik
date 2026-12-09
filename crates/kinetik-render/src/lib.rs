@@ -2,6 +2,8 @@
 //!
 //! Le rendu est une fonction pure `render(project, comp, t) -> Image`.
 
+pub mod gpu;
 pub mod image;
 
+pub use gpu::{GpuError, GpuRenderer};
 pub use image::{Image, max_abs_diff, ssim};

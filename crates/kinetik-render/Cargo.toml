@@ -18,3 +18,6 @@ vello.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+vello.workspace = true
