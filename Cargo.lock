@@ -17,6 +17,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "kinetik-cli"
+version = "0.1.0"
+dependencies = [
+ "kinetik-audio",
+ "kinetik-core",
+ "kinetik-export",
+ "kinetik-io",
+ "kinetik-render",
+]
+
+[[package]]
 name = "kinetik-core"
 version = "0.1.0"
 

@@ -1,0 +1,23 @@
+[package]
+name = "kinetik-cli"
+description = "Rendu headless de projets Kinetik"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "kinetik-cli"
+path = "src/main.rs"
+
+[dependencies]
+kinetik-core.workspace = true
+kinetik-render.workspace = true
+kinetik-export.workspace = true
+kinetik-io.workspace = true
+kinetik-audio.workspace = true
+
+[lints]
+workspace = true
