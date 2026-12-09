@@ -9,6 +9,7 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
+cpal.workspace = true
 symphonia.workspace = true
 
 [lints]
