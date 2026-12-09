@@ -1,6 +1,6 @@
 //! Évaluation de l'animation : easings, Bézier temporelles AE, ressorts, text animators, selectors.
-
-Pure : aucune dépendance GPU, UI ou I/O.
+//!
+//! Pure : aucune dépendance GPU, UI ou I/O.
 
 /// Nom de la crate (sert de test de fumée pour le workspace).
 pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
