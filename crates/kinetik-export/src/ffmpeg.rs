@@ -2,7 +2,9 @@
 //! (`docs/after-effects/06-motion-blur-rendu.md` §4, `docs/engine/architecture.md`).
 //!
 //! H.264 : CRF 16, `yuv420p`, `-tune animation`, matrice BT.709 en plage TV avec les métadonnées
-//! de couleur correspondantes (sinon les lecteurs supposent BT.601 et les couleurs dérivent),
+//! de couleur correspondantes (sinon les lecteurs supposent BT.601 et les couleurs dérivent).
+//! Les métadonnées sont posées par le filtre `setparams` : ffmpeg ≥ 7 ignore `-color_trc` &c. en
+//! sortie quand les images du graphe de filtres portent déjà leurs propriétés. Enfin,
 //! dimensions paires imposées par 4:2:0 (une ligne/colonne est ajoutée si besoin).
 
 use kinetik_core::FrameRate;
@@ -55,7 +57,8 @@ impl H264Settings {
             s("-an"),
             s("-vf"),
             s(
-                "pad=ceil(iw/2)*2:ceil(ih/2)*2,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
+                "pad=ceil(iw/2)*2:ceil(ih/2)*2,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,\
+               setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv",
             ),
             s("-c:v"),
             s("libx264"),
@@ -65,14 +68,6 @@ impl H264Settings {
             self.crf.to_string(),
             s("-tune"),
             s("animation"),
-            s("-colorspace"),
-            s("bt709"),
-            s("-color_primaries"),
-            s("bt709"),
-            s("-color_trc"),
-            s("bt709"),
-            s("-color_range"),
-            s("tv"),
             s("-movflags"),
             s("+faststart"),
             output.to_string_lossy().into_owned(),
@@ -245,7 +240,11 @@ mod tests {
         assert!(joined.contains("-s 1920x1080 -framerate 30000/1001 -i -"));
         assert!(joined.contains("-c:v libx264 -preset medium -crf 16"));
         assert!(joined.contains("format=yuv420p"));
-        assert!(joined.contains("-colorspace bt709"));
+        assert!(
+            joined.contains(
+                "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv"
+            )
+        );
         assert_eq!(args.last().map(String::as_str), Some("out.mp4"));
     }
 

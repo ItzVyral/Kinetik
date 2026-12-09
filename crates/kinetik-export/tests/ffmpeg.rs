@@ -43,9 +43,9 @@ fn encodes_a_readable_h264_mp4() {
     assert_eq!(
         probe(
             &path,
-            "stream=codec_name,pix_fmt,width,height,nb_read_frames,color_space"
+            "stream=codec_name,pix_fmt,width,height,nb_read_frames,color_space,color_transfer,color_primaries,color_range"
         ),
-        "h264,66,48,yuv420p,bt709,15"
+        "h264,66,48,yuv420p,tv,bt709,bt709,bt709,15"
     );
     std::fs::remove_file(&path).unwrap();
 }
