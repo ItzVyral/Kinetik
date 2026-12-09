@@ -25,11 +25,11 @@ Docs : `01-concepts-fondamentaux.md`, `03-graph-editor-easing.md`, `format-proje
 
 ## Phase 2 — Rendu vectoriel 2D et CLI headless
 Docs : `04-shape-layers.md`, `06-motion-blur-rendu.md`
-- [ ] `kinetik-render` : init wgpu + Vello. Rendu d'une comp à l'instant t vers une texture RGBA puis vers le CPU.
-- [ ] Calques Solid, Shape (rect avec arrondi, ellipse, polystar, chemin), Fill, Stroke (caps, joins, tirets), dégradés linéaire/radial, opacité, modes de fusion de base.
-- [ ] Trim Paths (start/end/offset, simultané/individuel) avec une longueur d'arc précise.
-- [ ] `kinetik-cli render projet.kinetik --frame 2.5 -o f.png` et `--o out.mp4` (ffmpeg via stdin, H.264 CRF 16, yuv420p).
-- [ ] Golden tests : 10 images de référence (formes, Trim Paths à 0/50/100 %, dégradés).
+- [x] `kinetik-render` : init wgpu + Vello. Rendu d'une comp à l'instant t vers une texture RGBA puis vers le CPU.
+- [x] Calques Solid, Shape (rect avec arrondi, ellipse, polystar, chemin), Fill, Stroke (caps, joins, tirets), dégradés linéaire/radial, opacité, modes de fusion de base.
+- [x] Trim Paths (start/end/offset, simultané/individuel) avec une longueur d'arc précise.
+- [x] `kinetik-cli render projet.kinetik --frame 2.5 -o f.png` et `--o out.mp4` (ffmpeg via stdin, H.264 CRF 16, yuv420p).
+- [x] Golden tests : 10 images de référence (formes, Trim Paths à 0/50/100 %, dégradés).
 **Acceptation :** un projet d'exemple « zigzag orange qui se dessine » s'exporte en MP4 lisible par `mpv`, et l'image à 50 % est conforme au golden.
 
 ## Phase 3 — Texte et text animators
@@ -120,3 +120,12 @@ _(à compléter pendant l'exécution : date, décision, raison)_
 - **2026-12-09 — Parentage.** Référence par `LayerId` (champ `id` optionnel, `parent: Option<LayerId>`) ; parents introuvables et cycles ignorés sans panique.
 - **2026-12-09 — Format RON.** Extension `implicit_some` (`in_beats: 0.0` comme dans `format-projet.md`, `Some(…)` accepté), valeurs par défaut omises, maps `BTreeMap` pour une écriture déterministe. Couleurs en hex sRGB quand c'est exact, sinon en linéaire `(r, g, b, a)`. Les chemins sont pour l'instant écrits en sommets ; la syntaxe SVG `points: "M…"` de la doc arrivera en phase 2. `kinetik-core` n'a que les conversions chaîne ↔ projet ; les fichiers seront gérés par `kinetik-io`.
 - **2026-12-09 — Acceptation phase 1.** 108 tests verts (39 core, 62 anim, 7 de fumée) ; `examples/minimal.kinetik` relu puis réécrit est identique au caractère près.
+- **2026-12-09 — Fusion en sRGB.** Les couleurs du modèle (linéaires) sont converties en sRGB à l'entrée de Vello, qui compose en sRGB : c'est le défaut d'AE (« Blend Colors Using 1.0 Gamma » désactivé) et le comportement des navigateurs, donc de la vidéo de référence. Le motion blur (phase 5) accumulera en linéaire flottant ; une option de fusion linéaire viendra avec les effets.
+- **2026-12-09 — Chemins et propriétés.** Les chemins s'écrivent en syntaxe SVG (`path: "M… C… Z"`, alias `points` de `format-projet.md`) ; les propriétés statiques s'écrivent nues (`width: 2.0`), `Static(…)` reste accepté. Le modèle de formes suit AE : un groupe est une liste ordonnée d'éléments (générateurs, peintures, modificateurs, sous-groupes).
+- **2026-12-09 — Opacité des groupes de formes.** Multipliée dans l'opacité des peintures du groupe (pas de calque isolé), comme lottie-web ; l'opacité et les modes de fusion **de calque** passent par une couche Vello isolée.
+- **2026-12-09 — Trim Paths.** Sémantique AE/lottie-web : *Simultaneously* coupe chaque chemin avec la même plage, *Individually* les enchaîne sur la longueur totale. Longueur d'arc kurbo à 1e-6 près.
+- **2026-12-09 — Tirets nuls.** Un tiret de longueur 0 avec terminaison ronde/carrée dessine un point (pointillés `[0, écart]`) ; kurbo/Vello les ignorant, ils reçoivent 1e-3 px pris sur l'écart suivant.
+- **2026-12-09 — GPU obligatoire.** Rendu Vello sur wgpu (Vulkan, AA analytique `Area`), pas de repli CPU (`vello_cpu`) pour l'instant : la cible est une machine Arch avec un pilote Vulkan. Vello écrit la cible en alpha droit (vérifié par test).
+- **2026-12-09 — Export H.264.** ffmpeg en sous-processus, RGBA sur stdin, CRF 16, `yuv420p`, `-tune animation`, dimensions paires forcées. Les métadonnées BT.709 passent par le filtre `setparams` : ffmpeg ≥ 7 ignore `-color_trc`/`-color_primaries` en sortie.
+- **2026-12-09 — Golden tests.** 11 images via le vrai binaire `kinetik-cli render --frame` (`crates/kinetik-cli/tests/golden.rs`, projets dans `tests/golden/`) ; critères SSIM ≥ 0,995 **et** écart ≤ 3/255 (le SSIM seul ne voit pas un trait décalé d'un pixel sur une grande image). `KINETIK_BLESS=1` régénère.
+- **2026-12-09 — Acceptation phase 2.** `examples/zigzag.kinetik` exporté en MP4 1080p30 (105 images, 61 img/s en release sur Radeon Renoir), lu par `mpv`, métadonnées `tv/bt709` complètes ; l'image 45 (50 %) décodée a un SSIM de 0,998 face au golden, couleurs à ±2 (FE7100 pour FF7300). 182 tests verts, clippy propre.
