@@ -136,6 +136,18 @@ pub fn decode_file(path: &Path) -> Result<AudioClip, AudioError> {
     if clip.sample_rate == 0 {
         return Err(AudioError::NoTrack);
     }
+    // MP4 / M4A : liste d'éditions (amorçage AAC) que symphonia n'applique pas.
+    if let Ok(bytes) = std::fs::read(path)
+        && let Some(fix) = crate::mp4edit::audio_edit(&bytes)
+    {
+        let rate = f64::from(clip.sample_rate);
+        let skip = ((fix.skip * rate).round() as usize).min(clip.frames());
+        let pad = (fix.leading_silence * rate).round() as usize;
+        for ch in &mut clip.channels {
+            ch.drain(..skip);
+            ch.splice(0..0, std::iter::repeat_n(0.0, pad));
+        }
+    }
     Ok(clip)
 }
 
@@ -166,6 +178,36 @@ mod tests {
         f.extend_from_slice(&(data.len() as u32).to_le_bytes());
         f.extend_from_slice(&data);
         std::fs::write(path, f).unwrap();
+    }
+
+    /// Un clic à 0,5 s encodé en AAC par ffmpeg reste à 0,5 s une fois relu (amorçage
+    /// compensé). Ignoré sans ffmpeg.
+    #[test]
+    fn aac_priming_is_compensated() {
+        let dir = std::env::temp_dir().join(format!("kinetik-aac-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (wav, m4a) = (dir.join("clic.wav"), dir.join("clic.m4a"));
+        let mut s = vec![0.0f32; 48_000];
+        for (k, x) in s[24_000..24_048].iter_mut().enumerate() {
+            *x = if k % 2 == 0 { 0.9 } else { -0.9 };
+        }
+        write_wav(&wav, 48_000, &s, &s);
+        let ok = std::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-y", "-i"])
+            .arg(&wav)
+            .args(["-c:a", "aac", "-b:a", "256k"])
+            .arg(&m4a)
+            .status()
+            .is_ok_and(|st| st.success());
+        if !ok {
+            eprintln!("ffmpeg absent : test ignoré");
+            return;
+        }
+        let clip = decode_file(&m4a).unwrap();
+        let first = clip.channels[0].iter().position(|x| x.abs() > 0.2).unwrap();
+        let t = first as f64 / f64::from(clip.sample_rate);
+        assert!((t - 0.5).abs() < 0.001, "clic relu à {t} s");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
