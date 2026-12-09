@@ -4,7 +4,9 @@
 
 pub mod bezier;
 pub mod easing;
+pub mod eval;
 pub mod spring;
 
 pub use bezier::{CubicBezier, Handle, ae_segment_curve};
 pub use easing::ease;
+pub use eval::{keys_value_at, segment_progress, value_at};
