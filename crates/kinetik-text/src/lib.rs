@@ -1,12 +1,8 @@
-//! Mise en page typographique (Parley/fontique), conversion glyphes → chemins, presets de texte.
+//! Mise en page typographique (Parley/fontique, HarfRust pour le vertical) et conversion des
+//! glyphes en chemins.
 
-/// Nom de la crate (sert de test de fumée pour le workspace).
-pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
+pub mod fonts;
+pub mod layout;
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn crate_name() {
-        assert_eq!(super::CRATE_NAME, "kinetik-text");
-    }
-}
+pub use fonts::{FontDb, FontError, FontInstance, bundled_font_dirs};
+pub use layout::{AUTO_LEADING, LaidChar, PlacedGlyph, TextLayout, TextStyle, layout_text};

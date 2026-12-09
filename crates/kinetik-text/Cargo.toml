@@ -9,6 +9,13 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
+glam.workspace = true
+harfrust.workspace = true
+kinetik-core.workspace = true
+kurbo.workspace = true
+parley.workspace = true
+skrifa.workspace = true
+unicode-segmentation.workspace = true
 
 [lints]
 workspace = true

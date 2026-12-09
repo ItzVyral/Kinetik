@@ -16,6 +16,7 @@ kinetik-core = { path = "crates/kinetik-core" }
 kinetik-anim = { path = "crates/kinetik-anim" }
 kinetik-shapes = { path = "crates/kinetik-shapes" }
 kinetik-render = { path = "crates/kinetik-render" }
+kinetik-text = { path = "crates/kinetik-text" }
 kinetik-io = { path = "crates/kinetik-io" }
 kinetik-export = { path = "crates/kinetik-export" }
 
@@ -26,6 +27,10 @@ kurbo = "0.13"
 serde = { version = "1", features = ["derive"] }
 ron = "0.12"
 vello = "0.12"
+parley = "0.14"
+harfrust = "0.16"
+skrifa = "0.50"
+unicode-segmentation = "1"
 pollster = "1"
 png = "0.18"
 clap = { version = "4", features = ["derive"] }
