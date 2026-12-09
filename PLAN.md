@@ -15,12 +15,12 @@ Docs : `docs/engine/architecture.md`, `docs/platform/plateformes-et-packaging.md
 
 ## Phase 1 — Cœur : modèle de données et animation
 Docs : `01-concepts-fondamentaux.md`, `03-graph-editor-easing.md`, `format-projet.md`
-- [ ] `kinetik-core` : `Project`, `Composition` (avec `Tempo`), `Layer`, `LayerKind`, `Transform`, `Property<T>`, `Keyframe<T>`, `Ease`, `Color`, sérialisation RON.
-- [ ] Trait `Animatable` (f32, Vec2, Vec3, Color, Path) avec interpolation.
-- [ ] `kinetik-anim` : tous les easings nommés (liste exacte dans `03`), Bézier temporelle AE (influence/vitesse → cubique, résolution Newton + dichotomie), Hold, Linear, ressort analytique.
-- [ ] Temps local du calque (start, stretch), conversion beats ↔ secondes.
-- [ ] Parentage → matrices monde (ordre de matrice exact AE).
-- [ ] Tests : valeurs de référence pour chaque easing (u = 0, .25, .5, .75, 1), Easy Ease à 33 % et 80 %, propriété Hold, parentage sur 3 niveaux.
+- [x] `kinetik-core` : `Project`, `Composition` (avec `Tempo`), `Layer`, `LayerKind`, `Transform`, `Property<T>`, `Keyframe<T>`, `Ease`, `Color`, sérialisation RON.
+- [x] Trait `Animatable` (f32, Vec2, Vec3, Color, Path) avec interpolation.
+- [x] `kinetik-anim` : tous les easings nommés (liste exacte dans `03`), Bézier temporelle AE (influence/vitesse → cubique, résolution Newton + dichotomie), Hold, Linear, ressort analytique.
+- [x] Temps local du calque (start, stretch), conversion beats ↔ secondes.
+- [x] Parentage → matrices monde (ordre de matrice exact AE).
+- [x] Tests : valeurs de référence pour chaque easing (u = 0, .25, .5, .75, 1), Easy Ease à 33 % et 80 %, propriété Hold, parentage sur 3 niveaux.
 **Acceptation :** plus de 60 tests verts ; un projet RON chargé puis réécrit est identique (aller-retour).
 
 ## Phase 2 — Rendu vectoriel 2D et CLI headless
@@ -111,3 +111,12 @@ _(à compléter pendant l'exécution : date, décision, raison)_
 - **2026-12-09 — Binaires.** `kinetik-ui` produit le binaire `kinetik`, `kinetik-cli` le binaire `kinetik-cli` (noms attendus par le PKGBUILD).
 - **2026-12-09 — Polices.** Depuis `google/fonts` (OFL). Seulement les graisses utilisées (Shippori 400/600/700, Zen Kaku 400/700/900, fontes variables pour Inter et Bodoni Moda) : ~36 Mo au lieu de ~70. Fontes variables renommées en `*-VF.ttf`. Détails dans `assets/fonts/README.md`.
 - **2026-12-09 — Icône.** `assets/branding/kinetik.svg` = copie de `Icon/512.svg`.
+- **2026-12-09 — Phase 1, maths.** Vecteurs et matrices : `glam` (`DVec2`, `DVec3`, `DMat4`), en f64 comme kurbo/Vello. `Animatable` est implémenté pour f32 **et** f64 ; le modèle utilise f64 pour les scalaires.
+- **2026-12-09 — Ease.** Les types d'interpolation (Linear, Hold, Bezier AE) et les courbes Kinetik (`Named`, `CubicBezier`, `Spring`) sont fusionnés dans un seul `Ease` par côté de keyframe (`ease_in`/`ease_out`), au lieu de `interp_*` + `ease_*` séparés. Règle de segment : Hold > courbe globale en sortie de K0 > courbe globale en entrée de K1 > Bézier des deux poignées. La sémantique `kf()` de la référence (« la courbe du segment qui arrive sur la clé ») s'écrit avec `ease_in`.
+- **2026-12-09 — Vitesses AE multidimensionnelles.** Évaluées sur une progression normalisée : `speed / span`, où `span` est signé pour les scalaires et vaut la norme pour les vecteurs (résultat identique à AE pour les scalaires, vérifié par test). L'interpolation **spatiale** (trajectoires Bézier de position) est reportée à la phase 5, avec l'édition de trajectoires dans le viewer.
+- **2026-12-09 — Easings nommés.** Formules exactes de l'objet `E` de la référence, extrémités forcées à exactement 0 et 1 ; valeurs de référence calculées sous Node à partir du JS.
+- **2026-12-09 — Ressort.** Sur un segment, le ressort est étiré sur sa durée de repos (seuil 0,1 %) pour se poser à la keyframe suivante (continuité garantie). `ressort(t)` en secondes physiques reste disponible.
+- **2026-12-09 — Temps.** Les keyframes sont en temps **local** du calque (comme AE) ; `t_beats` y est une durée (sans offset). `in`/`out`/`start` des calques sont en temps de comp ; leurs `*_beats` incluent l'offset du tempo. `stretch` est en % (AE). Beats sans tempo : 120 BPM par défaut.
+- **2026-12-09 — Parentage.** Référence par `LayerId` (champ `id` optionnel, `parent: Option<LayerId>`) ; parents introuvables et cycles ignorés sans panique.
+- **2026-12-09 — Format RON.** Extension `implicit_some` (`in_beats: 0.0` comme dans `format-projet.md`, `Some(…)` accepté), valeurs par défaut omises, maps `BTreeMap` pour une écriture déterministe. Couleurs en hex sRGB quand c'est exact, sinon en linéaire `(r, g, b, a)`. Les chemins sont pour l'instant écrits en sommets ; la syntaxe SVG `points: "M…"` de la doc arrivera en phase 2. `kinetik-core` n'a que les conversions chaîne ↔ projet ; les fichiers seront gérés par `kinetik-io`.
+- **2026-12-09 — Acceptation phase 1.** 108 tests verts (39 core, 62 anim, 7 de fumée) ; `examples/minimal.kinetik` relu puis réécrit est identique au caractère près.
