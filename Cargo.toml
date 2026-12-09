@@ -11,15 +11,7 @@ repository = "https://example.invalid/kinetik"
 authors = ["Kinetik contributors"]
 
 [workspace.dependencies]
-kinetik-core = { path = "crates/kinetik-core" }
-kinetik-anim = { path = "crates/kinetik-anim" }
-kinetik-text = { path = "crates/kinetik-text" }
-kinetik-shapes = { path = "crates/kinetik-shapes" }
-kinetik-render = { path = "crates/kinetik-render" }
-kinetik-audio = { path = "crates/kinetik-audio" }
-kinetik-expr = { path = "crates/kinetik-expr" }
-kinetik-export = { path = "crates/kinetik-export" }
-kinetik-io = { path = "crates/kinetik-io" }
+# Les crates internes seront ajoutées ici au fur et à mesure qu'elles se référencent.
 
 [workspace.lints.rust]
 unsafe_code = "deny"

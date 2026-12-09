@@ -5,27 +5,14 @@ version = 4
 [[package]]
 name = "kinetik-anim"
 version = "0.1.0"
-dependencies = [
- "kinetik-core",
-]
 
 [[package]]
 name = "kinetik-audio"
 version = "0.1.0"
-dependencies = [
- "kinetik-core",
-]
 
 [[package]]
 name = "kinetik-cli"
 version = "0.1.0"
-dependencies = [
- "kinetik-audio",
- "kinetik-core",
- "kinetik-export",
- "kinetik-io",
- "kinetik-render",
-]
 
 [[package]]
 name = "kinetik-core"
@@ -34,58 +21,27 @@ version = "0.1.0"
 [[package]]
 name = "kinetik-export"
 version = "0.1.0"
-dependencies = [
- "kinetik-core",
- "kinetik-render",
-]
 
 [[package]]
 name = "kinetik-expr"
 version = "0.1.0"
-dependencies = [
- "kinetik-core",
-]
 
 [[package]]
 name = "kinetik-io"
 version = "0.1.0"
-dependencies = [
- "kinetik-core",
-]
 
 [[package]]
 name = "kinetik-render"
 version = "0.1.0"
-dependencies = [
- "kinetik-anim",
- "kinetik-core",
- "kinetik-shapes",
- "kinetik-text",
-]
 
 [[package]]
 name = "kinetik-shapes"
 version = "0.1.0"
-dependencies = [
- "kinetik-core",
-]
 
 [[package]]
 name = "kinetik-text"
 version = "0.1.0"
-dependencies = [
- "kinetik-anim",
- "kinetik-core",
-]
 
 [[package]]
 name = "kinetik-ui"
 version = "0.1.0"
-dependencies = [
- "kinetik-anim",
- "kinetik-audio",
- "kinetik-core",
- "kinetik-export",
- "kinetik-io",
- "kinetik-render",
-]

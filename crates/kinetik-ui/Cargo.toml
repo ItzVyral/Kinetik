@@ -13,12 +13,6 @@ name = "kinetik"
 path = "src/main.rs"
 
 [dependencies]
-kinetik-core.workspace = true
-kinetik-anim.workspace = true
-kinetik-render.workspace = true
-kinetik-audio.workspace = true
-kinetik-io.workspace = true
-kinetik-export.workspace = true
 
 [lints]
 workspace = true

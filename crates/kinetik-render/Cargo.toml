@@ -9,10 +9,6 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
-kinetik-core.workspace = true
-kinetik-anim.workspace = true
-kinetik-text.workspace = true
-kinetik-shapes.workspace = true
 
 [lints]
 workspace = true

@@ -5,12 +5,16 @@
 /// Version du format de projet `.kinetik` produit par cette version du moteur.
 pub const PROJECT_FORMAT_VERSION: u32 = 1;
 
+// Le format commence à la version 1 (0 est réservé à « inconnu »).
+const _: () = assert!(PROJECT_FORMAT_VERSION >= 1);
+
+/// Nom de la crate (sert de test de fumée pour le workspace).
+pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
+
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     #[test]
-    fn format_version_is_set() {
-        assert!(PROJECT_FORMAT_VERSION >= 1);
+    fn crate_name() {
+        assert_eq!(super::CRATE_NAME, "kinetik-core");
     }
 }
