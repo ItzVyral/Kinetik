@@ -11,7 +11,13 @@ repository = "https://example.invalid/kinetik"
 authors = ["Kinetik contributors"]
 
 [workspace.dependencies]
-# Les crates internes seront ajoutées ici au fur et à mesure qu'elles se référencent.
+# Crates internes
+kinetik-core = { path = "crates/kinetik-core" }
+
+# Externes
+glam = { version = "0.34", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+ron = "0.12"
 
 [workspace.lints.rust]
 unsafe_code = "deny"
