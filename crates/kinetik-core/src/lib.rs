@@ -3,9 +3,11 @@
 //! Cette crate n'a **aucune** dépendance GPU, UI ou I/O (cf. `CLAUDE.md`).
 
 pub mod color;
+pub mod path;
 
 pub use color::Color;
 pub use glam::{DMat4, DVec2, DVec3};
+pub use path::{Path, Vertex};
 
 /// Version du format de projet `.kinetik` produit par cette version du moteur.
 pub const PROJECT_FORMAT_VERSION: u32 = 1;
