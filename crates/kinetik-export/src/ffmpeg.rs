@@ -14,6 +14,52 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 
+/// Piste audio d'un export : extrait d'un fichier, fondus, AAC.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AudioTrack {
+    pub path: PathBuf,
+    /// Position dans le fichier (s) du temps 0 de la vidéo ; négative = silence avant.
+    pub start_in_file: f64,
+    /// Durée de la vidéo (s) : l'audio est coupé exactement à cette longueur.
+    pub duration: f64,
+    pub fade_in: f64,
+    pub fade_out: f64,
+    /// Débit AAC (kb/s).
+    pub bitrate_kbps: u32,
+}
+
+impl AudioTrack {
+    pub fn new(path: impl Into<PathBuf>, start_in_file: f64, duration: f64) -> Self {
+        Self {
+            path: path.into(),
+            start_in_file,
+            duration,
+            fade_in: 0.0,
+            fade_out: 0.0,
+            bitrate_kbps: 320,
+        }
+    }
+
+    /// Chaîne de filtres audio : silence initial, fondus, longueur exacte.
+    pub fn filter(&self) -> String {
+        let mut f = Vec::new();
+        if self.start_in_file < 0.0 {
+            let ms = (-self.start_in_file * 1000.0).round() as i64;
+            f.push(format!("adelay={ms}:all=1"));
+        }
+        // Complète par du silence si le fichier est plus court, puis coupe à la durée.
+        f.push(format!("apad,atrim=end={:.6}", self.duration));
+        if self.fade_in > 0.0 {
+            f.push(format!("afade=t=in:st=0:d={:.6}", self.fade_in));
+        }
+        if self.fade_out > 0.0 {
+            let st = (self.duration - self.fade_out).max(0.0);
+            f.push(format!("afade=t=out:st={st:.6}:d={:.6}", self.fade_out));
+        }
+        f.join(",")
+    }
+}
+
 /// Réglages d'encodage H.264.
 #[derive(Debug, Clone, PartialEq)]
 pub struct H264Settings {
@@ -23,6 +69,8 @@ pub struct H264Settings {
     /// Qualité constante (0 = sans perte, 16 = défaut Kinetik).
     pub crf: u8,
     pub preset: String,
+    /// Piste audio (`None` : vidéo muette).
+    pub audio: Option<AudioTrack>,
 }
 
 impl H264Settings {
@@ -33,13 +81,19 @@ impl H264Settings {
             fps,
             crf: 16,
             preset: "medium".into(),
+            audio: None,
         }
     }
 
     /// Arguments ffmpeg complets pour écrire `output`.
+    ///
+    /// Audio : `-ss` avant `-i` est exact à l'échantillon près pour l'audio (ffmpeg décode et
+    /// jette jusqu'au point demandé). Le retard d'amorçage de l'encodeur AAC (1024 échantillons)
+    /// est compensé par la liste d'éditions MP4 que ffmpeg écrit : les lecteurs l'appliquent, et
+    /// le test d'intégration vérifie qu'un clic reste à sa place à la milliseconde.
     pub fn args(&self, output: &Path) -> Vec<String> {
         let s = |x: &str| x.to_owned();
-        vec![
+        let mut a = vec![
             s("-hide_banner"),
             s("-loglevel"),
             s("error"),
@@ -54,7 +108,31 @@ impl H264Settings {
             format!("{}/{}", self.fps.0, self.fps.1),
             s("-i"),
             s("-"),
-            s("-an"),
+        ];
+        match &self.audio {
+            Some(audio) => {
+                a.extend([
+                    s("-ss"),
+                    format!("{:.6}", audio.start_in_file.max(0.0)),
+                    s("-i"),
+                    audio.path.to_string_lossy().into_owned(),
+                    s("-map"),
+                    s("0:v:0"),
+                    s("-map"),
+                    s("1:a:0"),
+                    s("-af"),
+                    audio.filter(),
+                    s("-c:a"),
+                    s("aac"),
+                    s("-b:a"),
+                    format!("{}k", audio.bitrate_kbps),
+                    s("-ar"),
+                    s("48000"),
+                ]);
+            }
+            None => a.push(s("-an")),
+        }
+        a.extend([
             s("-vf"),
             s(
                 "pad=ceil(iw/2)*2:ceil(ih/2)*2,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,\
@@ -71,7 +149,8 @@ impl H264Settings {
             s("-movflags"),
             s("+faststart"),
             output.to_string_lossy().into_owned(),
-        ]
+        ]);
+        a
     }
 }
 
@@ -246,6 +325,30 @@ mod tests {
             )
         );
         assert_eq!(args.last().map(String::as_str), Some("out.mp4"));
+    }
+
+    #[test]
+    fn audio_arguments() {
+        let mut s = H264Settings::new(1280, 720, FrameRate::FPS_30);
+        let mut audio = AudioTrack::new("/m/a b.mp3", 74.04, 10.0);
+        audio.fade_out = 1.6;
+        s.audio = Some(audio.clone());
+        let args = s.args(Path::new("o.mp4"));
+        assert!(!args.contains(&"-an".to_owned()));
+        let i = args.iter().position(|a| a == "-ss").unwrap();
+        assert_eq!(args[i + 1], "74.040000");
+        assert_eq!(args[i + 3], "/m/a b.mp3");
+        assert_eq!(
+            audio.filter(),
+            "apad,atrim=end=10.000000,afade=t=out:st=8.400000:d=1.600000"
+        );
+        audio.start_in_file = -0.5;
+        audio.fade_in = 0.25;
+        audio.fade_out = 0.0;
+        assert_eq!(
+            audio.filter(),
+            "adelay=500:all=1,apad,atrim=end=10.000000,afade=t=in:st=0:d=0.250000"
+        );
     }
 
     #[test]

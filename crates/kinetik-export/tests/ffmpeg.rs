@@ -60,3 +60,103 @@ fn ffmpeg_errors_are_reported() {
     let err = enc.finish().unwrap_err();
     assert!(err.to_string().contains("ffmpeg a échoué"), "{err}");
 }
+
+/// Écrit un WAV PCM 16 bits mono.
+fn write_wav(path: &std::path::Path, rate: u32, samples: &[f32]) {
+    let data: Vec<u8> = samples
+        .iter()
+        .flat_map(|s| ((s.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes())
+        .collect();
+    let mut f = Vec::new();
+    for chunk in [
+        &b"RIFF"[..],
+        &(36 + data.len() as u32).to_le_bytes(),
+        b"WAVEfmt ",
+        &16u32.to_le_bytes(),
+        &1u16.to_le_bytes(),
+        &1u16.to_le_bytes(),
+        &rate.to_le_bytes(),
+        &(rate * 2).to_le_bytes(),
+        &2u16.to_le_bytes(),
+        &16u16.to_le_bytes(),
+        b"data",
+        &(data.len() as u32).to_le_bytes(),
+        &data,
+    ] {
+        f.extend_from_slice(chunk);
+    }
+    std::fs::write(path, f).unwrap();
+}
+
+/// Audio décodé (mono f32 48 kHz) d'un fichier, par ffmpeg (qui applique la liste d'éditions).
+fn decoded_audio(path: &std::path::Path) -> Vec<f32> {
+    let out = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(path)
+        .args([
+            "-map", "0:a:0", "-ac", "1", "-ar", "48000", "-f", "f32le", "-",
+        ])
+        .output()
+        .unwrap();
+    out.stdout
+        .chunks_exact(4)
+        .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        .collect()
+}
+
+#[test]
+fn audio_is_cut_faded_and_in_sync() {
+    let dir = std::env::temp_dir().join(format!("kinetik-audio-export-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let wav = dir.join("clics.wav");
+    let rate = 44_100;
+    // Clic bref à 1,0 s et 2,0 s du fichier, silence ailleurs.
+    let mut s = vec![0.0f32; rate as usize * 4];
+    for at in [1.0, 2.0] {
+        let i0 = (at * f64::from(rate)) as usize;
+        for (k, x) in s[i0..i0 + 44].iter_mut().enumerate() {
+            *x = if k % 2 == 0 { 0.9 } else { -0.9 };
+        }
+    }
+    write_wav(&wav, rate, &s);
+
+    let mp4 = dir.join("sync.mp4");
+    let (w, h) = (64, 36);
+    let mut settings = H264Settings::new(w, h, FrameRate::FPS_30);
+    // Le temps 0 de la vidéo = 0,75 s du fichier : clics attendus à 0,25 s et 1,25 s.
+    let mut audio = kinetik_export::AudioTrack::new(&wav, 0.75, 2.0);
+    audio.fade_out = 0.5;
+    settings.audio = Some(audio);
+    let mut enc = FfmpegEncoder::spawn(&mp4, settings).unwrap();
+    for _ in 0..60 {
+        enc.write_frame(&Image::new(w, h)).unwrap();
+    }
+    enc.finish().unwrap();
+
+    let a = decoded_audio(&mp4);
+    // Longueur exacte : 2 s (à une trame AAC près).
+    assert!(
+        (a.len() as f64 / 48_000.0 - 2.0).abs() < 1024.0 / 48_000.0,
+        "durée {}",
+        a.len()
+    );
+    let first = a.iter().position(|x| x.abs() > 0.2).unwrap();
+    let t = first as f64 / 48_000.0;
+    assert!((t - 0.25).abs() < 0.001, "clic à {t} s");
+    let second = a
+        .iter()
+        .skip(first + 4800)
+        .position(|x| x.abs() > 0.2)
+        .unwrap()
+        + first
+        + 4800;
+    let t2 = second as f64 / 48_000.0;
+    assert!((t2 - 1.25).abs() < 0.001, "clic à {t2} s");
+    // Fondu de sortie sur 0,5 s : le second clic (à 0,75 s de la fin) est intact, rien après.
+    assert!(
+        a[(1.6 * 48_000.0) as usize..]
+            .iter()
+            .all(|x| x.abs() < 0.05)
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
