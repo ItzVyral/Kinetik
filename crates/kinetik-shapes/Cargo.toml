@@ -1,0 +1,15 @@
+[package]
+name = "kinetik-shapes"
+description = "Générateurs de formes et modificateurs (Trim Paths, Repeater…)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+kinetik-core.workspace = true
+
+[lints]
+workspace = true
