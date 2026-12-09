@@ -1,5 +1,6 @@
 //! Calques (`docs/after-effects/01-concepts-fondamentaux.md` §1 et §4).
 
+use crate::TextLayer;
 use crate::{Color, ShapeLayer, Tempo, Transform, resolve_time};
 use serde::{Deserialize, Serialize};
 
@@ -76,22 +77,12 @@ pub struct SolidLayer {
     pub size: Option<(u32, u32)>,
 }
 
-/// Calque texte (minimal ; mise en page et animators en phase 3).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct TextLayer {
-    pub text: String,
-    pub font: String,
-    pub size: f64,
-    #[serde(default)]
-    pub fill: Color,
-}
-
 /// Nature d'un calque.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum LayerKind {
     Solid(SolidLayer),
     Null,
-    Text(TextLayer),
+    Text(Box<TextLayer>),
     Shape(ShapeLayer),
     /// Média importé (identifiant d'asset du projet).
     Footage(String),

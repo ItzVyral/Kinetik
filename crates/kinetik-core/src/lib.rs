@@ -14,6 +14,7 @@ pub mod path_svg;
 pub mod project;
 pub mod property;
 pub mod shape;
+pub mod text;
 pub mod time;
 pub mod transform;
 
@@ -24,7 +25,7 @@ pub use ease::{Ease, EasingFn, SpringParams};
 pub use format::{FormatError, from_ron_str, to_ron_string};
 pub use glam::{DMat4, DVec2, DVec3};
 pub use gradient::Gradient;
-pub use layer::{BlendMode, Layer, LayerId, LayerKind, SolidLayer, Switches, TextLayer};
+pub use layer::{BlendMode, Layer, LayerId, LayerKind, SolidLayer, Switches};
 pub use path::{Path, Vertex};
 pub use path_svg::ParsePathError;
 pub use project::{Asset, Project};
@@ -32,6 +33,11 @@ pub use property::{Keyframe, Property};
 pub use shape::{
     FillRule, GradientKind, LineCap, LineJoin, PolystarKind, ShapeGroup, ShapeItem, ShapeLayer,
     TrimMode,
+};
+pub use text::{
+    Animator, BasedOn, PresetTiming, RangeSelector, Selector, SelectorMode, SelectorShape,
+    SelectorUnits, StaggerCurve, StaggerOrder, TextAlign, TextAnimator, TextGradient, TextLayer,
+    TextPreset, TextStroke, WipeDirection,
 };
 pub use time::{FrameRate, Tempo, resolve_time};
 pub use transform::Transform;
