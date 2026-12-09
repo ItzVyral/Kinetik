@@ -11,6 +11,8 @@ mod text;
 pub use gpu::{GpuError, GpuRenderer};
 pub use image::{Image, max_abs_diff, ssim};
 pub use scene::{build_scene, to_peniko};
+/// wgpu tel que l'utilise Vello (même version que celle d'eframe/egui-wgpu).
+pub use vello::wgpu;
 
 use kinetik_core::Project;
 use kinetik_text::{FontDb, FontError};
@@ -70,6 +72,43 @@ impl Renderer {
             fonts: fonts.map_err(RenderError::Fonts)?,
             missing: Vec::new(),
         })
+    }
+
+    /// Moteur sur le périphérique GPU de l'application (textures partagées avec l'interface).
+    pub fn from_device(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        adapter_name: String,
+        system_fonts: bool,
+    ) -> Result<Self, RenderError> {
+        let fonts = if system_fonts {
+            FontDb::new()
+        } else {
+            FontDb::bundled_only()
+        };
+        Ok(Self {
+            gpu: GpuRenderer::from_device(device, queue, adapter_name)?,
+            fonts: fonts.map_err(RenderError::Fonts)?,
+            missing: Vec::new(),
+        })
+    }
+
+    /// Rend la composition à l'instant `t` dans une texture `Rgba8Unorm` (sRGB, alpha droit) de
+    /// la taille de la composition, sans relecture.
+    pub fn render_to_view(
+        &mut self,
+        project: &Project,
+        comp_id: &str,
+        t: f64,
+        view: &wgpu::TextureView,
+    ) -> Result<(), RenderError> {
+        let comp = project
+            .comp(comp_id)
+            .ok_or_else(|| RenderError::UnknownComp(comp_id.to_owned()))?;
+        let scene = build_scene(project, comp, t, &mut self.fonts, &mut self.missing);
+        Ok(self
+            .gpu
+            .render_to_view(&scene, view, comp.size.0, comp.size.1)?)
     }
 
     /// Caractères sans glyphe dans aucune police (« tofu ») rencontrés depuis la création.

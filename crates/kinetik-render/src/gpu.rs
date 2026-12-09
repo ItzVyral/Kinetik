@@ -82,6 +82,15 @@ impl GpuRenderer {
             .request_device(&wgpu::DeviceDescriptor::default())
             .await
             .map_err(|e| GpuError::Device(e.to_string()))?;
+        Self::from_device(device, queue, adapter_name)
+    }
+
+    /// Moteur sur un périphérique existant (celui de l'application, pour partager les textures).
+    pub fn from_device(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        adapter_name: String,
+    ) -> Result<Self, GpuError> {
         let renderer = Renderer::new(
             &device,
             RendererOptions {
@@ -150,6 +159,26 @@ impl GpuRenderer {
             Some(t) => t,
             None => unreachable!("cible créée juste au-dessus"),
         }
+    }
+
+    /// Rend une scène dans une texture de l'appelant (`Rgba8Unorm`, usage `STORAGE_BINDING`),
+    /// sans relecture : pour l'affichage temps réel.
+    pub fn render_to_view(
+        &mut self,
+        scene: &Scene,
+        view: &wgpu::TextureView,
+        width: u32,
+        height: u32,
+    ) -> Result<(), GpuError> {
+        let params = RenderParams {
+            base_color: PenikoColor::TRANSPARENT,
+            width: width.max(1),
+            height: height.max(1),
+            antialiasing_method: AaConfig::Area,
+        };
+        self.renderer
+            .render_to_texture(&self.device, &self.queue, scene, view, &params)
+            .map_err(|e| GpuError::Vello(e.to_string()))
     }
 
     /// Rend une scène sur fond transparent et relit l'image (sRGB, alpha droit).
