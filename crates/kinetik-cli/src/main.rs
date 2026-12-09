@@ -43,6 +43,12 @@ enum Cmd {
         /// Qualité H.264 (CRF, 0 = sans perte).
         #[arg(long, default_value_t = 16)]
         crf: u8,
+        /// N'utilise que les polices livrées avec Kinetik (rendu identique sur toutes les machines).
+        #[arg(long)]
+        no_system_fonts: bool,
+        /// Échoue si un caractère n'a de glyphe dans aucune police (« tofu »).
+        #[arg(long)]
+        strict_glyphs: bool,
     },
     /// Affiche les compositions d'un projet.
     Info { project: PathBuf },
@@ -77,22 +83,49 @@ fn extension(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-fn render(
-    project_path: &Path,
-    output: &Path,
-    comp: Option<&str>,
+/// Options de `kinetik-cli render`.
+struct RenderOptions<'a> {
+    comp: Option<&'a str>,
     frame: Option<f64>,
     crf: u8,
-) -> Result<()> {
+    system_fonts: bool,
+    strict_glyphs: bool,
+}
+
+fn render(project_path: &Path, output: &Path, opts: &RenderOptions<'_>) -> Result<()> {
     let project = kinetik_io::load_project(project_path).map_err(|e| e.to_string())?;
-    let (id, c) = pick_comp(&project, comp)?;
-    let mut renderer = Renderer::new().map_err(|e| e.to_string())?;
+    let (id, c) = pick_comp(&project, opts.comp)?;
+    let mut renderer = Renderer::with_system_fonts(opts.system_fonts).map_err(|e| e.to_string())?;
+    render_output(&project, &id, c, &mut renderer, output, opts)?;
+    let missing = renderer.missing_glyphs();
+    if !missing.is_empty() {
+        let list: String = missing
+            .iter()
+            .map(|ch| format!("« {ch} » (U+{:04X})", u32::from(*ch)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let msg = format!("glyphes manquants dans toutes les polices : {list}");
+        if opts.strict_glyphs {
+            return Err(msg);
+        }
+        eprintln!("attention : {msg}");
+    }
+    Ok(())
+}
+
+fn render_output(
+    project: &Project,
+    id: &str,
+    c: &Composition,
+    renderer: &mut Renderer,
+    output: &Path,
+    opts: &RenderOptions<'_>,
+) -> Result<()> {
+    let (frame, crf) = (opts.frame, opts.crf);
     match extension(output).as_str() {
         "png" => {
             let t = frame.unwrap_or(0.0);
-            let img = renderer
-                .render(&project, &id, t)
-                .map_err(|e| e.to_string())?;
+            let img = renderer.render(project, id, t).map_err(|e| e.to_string())?;
             write_png(output, &img).map_err(|e| e.to_string())?;
             eprintln!(
                 "{} : « {id} » à t = {t} s ({}×{})",
@@ -115,9 +148,7 @@ fn render(
             for n in 0..count {
                 // Temps exact de l'image n (pas d'accumulation d'erreurs).
                 let t = c.fps.frame_to_time(n);
-                let img = renderer
-                    .render(&project, &id, t)
-                    .map_err(|e| e.to_string())?;
+                let img = renderer.render(project, id, t).map_err(|e| e.to_string())?;
                 enc.write_frame(&img).map_err(|e| e.to_string())?;
                 if n % 30 == 29 || n + 1 == count {
                     eprint!("\rimage {}/{count}", n + 1);
@@ -170,7 +201,19 @@ fn main() -> ExitCode {
             comp,
             frame,
             crf,
-        } => render(project, output, comp.as_deref(), *frame, *crf),
+            no_system_fonts,
+            strict_glyphs,
+        } => render(
+            project,
+            output,
+            &RenderOptions {
+                comp: comp.as_deref(),
+                frame: *frame,
+                crf: *crf,
+                system_fonts: !no_system_fonts,
+                strict_glyphs: *strict_glyphs,
+            },
+        ),
         Cmd::Info { project } => info(project),
     };
     match result {
