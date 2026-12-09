@@ -13,6 +13,11 @@ name = "kinetik-cli"
 path = "src/main.rs"
 
 [dependencies]
+clap.workspace = true
+kinetik-core.workspace = true
+kinetik-export.workspace = true
+kinetik-io.workspace = true
+kinetik-render.workspace = true
 
 [lints]
 workspace = true
