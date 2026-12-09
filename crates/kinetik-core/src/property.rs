@@ -5,7 +5,7 @@
 //! chaque évaluation, donc un changement de BPM déplace automatiquement les keyframes.
 
 use crate::{Ease, Tempo, resolve_time};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 fn is_linear(e: &Ease) -> bool {
     *e == Ease::Linear
@@ -75,11 +75,49 @@ impl<T> Keyframe<T> {
 }
 
 /// Propriété statique ou animée.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+///
+/// Dans un fichier, une valeur statique s'écrit **nue** (`width: 44.0`) ; `Static(44.0)` reste
+/// accepté en lecture. Une propriété animée s'écrit `Animated([ (t: …, v: …), … ])`.
+#[derive(Debug, Clone, PartialEq)]
 pub enum Property<T> {
     Static(T),
     /// Keyframes, triées par temps (cf. [`Property::sort_keys`]).
     Animated(Vec<Keyframe<T>>),
+}
+
+/// Forme explicite, acceptée en lecture.
+#[derive(Deserialize)]
+#[serde(rename = "Property")]
+enum Tagged<T> {
+    Static(T),
+    Animated(Vec<Keyframe<T>>),
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Repr<T> {
+    Tagged(Tagged<T>),
+    Bare(T),
+}
+
+impl<T: Serialize> Serialize for Property<T> {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Property::Static(v) => v.serialize(s),
+            Property::Animated(keys) => {
+                s.serialize_newtype_variant("Property", 1, "Animated", keys)
+            }
+        }
+    }
+}
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Property<T> {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Ok(match Repr::deserialize(d)? {
+            Repr::Tagged(Tagged::Static(v)) | Repr::Bare(v) => Property::Static(v),
+            Repr::Tagged(Tagged::Animated(k)) => Property::Animated(k),
+        })
+    }
 }
 
 impl<T: Default> Default for Property<T> {

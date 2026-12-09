@@ -188,6 +188,18 @@ mod tests {
     }
 
     #[test]
+    fn static_values_are_written_bare_and_read_both_ways() {
+        let mut comp = Composition::new("c", (10, 10), FrameRate::FPS_30, 1.0);
+        comp.layers.push(
+            Layer::new("n", LayerKind::Null).with_transform(Transform::at(DVec2::new(1.5, 2.0))),
+        );
+        let text = to_ron_string(&Project::new().with_comp("c", comp)).unwrap();
+        assert!(text.contains("position: (1.5, 2.0)"), "{text}");
+        let tagged = text.replace("position: (1.5, 2.0)", "position: Static((1.5, 2.0))");
+        assert_eq!(from_ron_str(&tagged).unwrap(), from_ron_str(&text).unwrap());
+    }
+
+    #[test]
     fn newer_versions_are_rejected() {
         let src = "(version: 99, comps: {})";
         assert!(matches!(

@@ -75,20 +75,20 @@
                 name: "trait",
                 items: [
                   Path(
-                    path: Static("M20 40 C140 10 300 0 330 30 L340 150"),
+                    path: "M20 40 C140 10 300 0 330 30 L340 150",
                   ),
                   Stroke(
-                    color: Static("#FF7300"),
-                    width: Static(44.0),
-                    opacity: Static(100.0),
+                    color: "#FF7300",
+                    width: 44.0,
+                    opacity: 100.0,
                   ),
                 ],
               ),
             ],
           )),
           transform: (
-            anchor: Static((180.0, 95.0)),
-            position: Static((960.0, 540.0)),
+            anchor: (180.0, 95.0),
+            position: (960.0, 540.0),
             rotation: Animated([
               (
                 t: 0.0,
@@ -160,7 +160,7 @@
           name: "contrôleur",
           kind: Null,
           transform: (
-            position: Static((40.0, 0.0)),
+            position: (40.0, 0.0),
           ),
           switches: (
             visible: false,
