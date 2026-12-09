@@ -13,7 +13,7 @@ use kinetik_core::{Color, Gradient, Tempo, TextLayer, WipeDirection};
 use kinetik_text::{FontDb, LaidChar, PlacedGlyph, TextLayout, TextStyle, layout_text};
 use vello::Scene;
 use vello::kurbo::{Affine, Point, Rect, Stroke};
-use vello::peniko::{self, BlendMode, Fill};
+use vello::peniko::{self, BlendMode, Compose, Fill, Mix};
 
 /// Ressources partagées par le rendu des textes d'une image.
 pub(crate) struct TextCtx<'a> {
@@ -80,6 +80,38 @@ fn span_rect(b: Rect, direction: WipeDirection, from: f64, to: f64) -> Rect {
             Rect::new(b.x0, b.y1 - to * b.height(), b.x1, b.y1 - from * b.height())
         }
     }
+}
+
+/// Noyau de flou gaussien d'écart type `sigma` px (`blur(σ)` CSS) en copies décalées :
+/// un centre et des anneaux jusqu'à 3σ, poids = gaussienne × aire de l'anneau, normalisés.
+/// En dessous de 0,1 px : une seule copie (pas de flou), comme la référence.
+pub(crate) fn blur_taps(sigma: f64) -> Vec<(DVec2, f64)> {
+    if sigma.is_nan() || sigma <= 0.1 {
+        return vec![(DVec2::ZERO, 1.0)];
+    }
+    let rings = (sigma / 2.0).ceil().clamp(1.0, 4.0) as usize;
+    let h = 3.0 * sigma / rings as f64;
+    let g = |r: f64| (-(r * r) / (2.0 * sigma * sigma)).exp();
+    let mut taps = vec![(
+        DVec2::ZERO,
+        g(0.0) * std::f64::consts::PI * (h / 2.0).powi(2),
+    )];
+    for k in 1..=rings {
+        let r = k as f64 * h;
+        let n = 8 * k;
+        let w = g(r) * std::f64::consts::TAU * r * h / n as f64;
+        // Anneaux impairs tournés d'un demi-pas : moins de motifs réguliers.
+        let phase = if k % 2 == 1 { 0.5 } else { 0.0 };
+        for j in 0..n {
+            let a = std::f64::consts::TAU * (j as f64 + phase) / n as f64;
+            taps.push((DVec2::new(a.cos(), a.sin()) * r, w));
+        }
+    }
+    let total: f64 = taps.iter().map(|t| t.1).sum();
+    // Variance par axe ramenée exactement à σ² (discrétisation grossière des petits flous).
+    let var: f64 = taps.iter().map(|&(d, w)| d.x * d.x * w / total).sum();
+    let k = if var > 0.0 { sigma / var.sqrt() } else { 1.0 };
+    taps.iter().map(|&(d, w)| (d * k, w / total)).collect()
 }
 
 /// Pivot d'un caractère : fraction de sa boîte, ou centre de la chasse sur la ligne de base (AE).
@@ -313,10 +345,14 @@ pub(crate) fn draw_text(
         let char_affine = base * affine(m);
         let char_box = c.bounds + vello::kurbo::Vec2::new(shift.x, shift.y);
 
-        let isolate = state.opacity < 1.0;
+        // Flou par caractère (`filter: blur()` de la référence, seuil 0,1 px) : copies
+        // décalées pondérées par une gaussienne, sommées (Plus) dans une couche isolée.
+        let taps = blur_taps(state.blur);
+        let blurred = taps.len() > 1;
+        let isolate = state.opacity < 1.0 || blurred;
         let alpha = if isolate { 1.0 } else { state.opacity };
+        let margin = size + 3.0 * state.blur;
         if isolate {
-            let margin = size;
             scene.push_layer(
                 Fill::NonZero,
                 BlendMode::default(),
@@ -349,26 +385,41 @@ pub(crate) fn draw_text(
         };
         let over_fill = stroke.is_none_or(|s| s.2);
         let fill_reveal = frame.effects.fill_reveal.filter(|r| r.amount < 1.0);
-        let paint_fill = |scene: &mut Scene, ctx: &mut TextCtx<'_>| {
+        let paint_fill = |scene: &mut Scene, ctx: &mut TextCtx<'_>, at: Affine| {
             let Some(p) = &fill_paint else { return };
             match &fill_reveal {
                 Some(r) if r.amount <= 0.0 => {}
                 Some(r) => {
                     scene.push_clip_layer(Fill::NonZero, base, &reveal_rect(text_box, r));
-                    draw_glyphs(scene, ctx, glyphs, c.origin, size, char_affine, p);
+                    draw_glyphs(scene, ctx, glyphs, c.origin, size, at, p);
                     scene.pop_layer();
                 }
-                None => draw_glyphs(scene, ctx, glyphs, c.origin, size, char_affine, p),
+                None => draw_glyphs(scene, ctx, glyphs, c.origin, size, at, p),
             }
         };
-        if over_fill {
-            paint_fill(scene, ctx);
-        }
-        if let Some(p) = &stroke_paint {
-            draw_glyphs(scene, ctx, glyphs, c.origin, size, char_affine, p);
-        }
-        if !over_fill {
-            paint_fill(scene, ctx);
+        for (d, w) in &taps {
+            let at = Affine::translate((d.x, d.y)) * char_affine;
+            if blurred {
+                scene.push_layer(
+                    Fill::NonZero,
+                    BlendMode::new(Mix::Normal, Compose::Plus),
+                    *w as f32,
+                    char_affine,
+                    &char_box.inflate(margin, margin),
+                );
+            }
+            if over_fill {
+                paint_fill(scene, ctx, at);
+            }
+            if let Some(p) = &stroke_paint {
+                draw_glyphs(scene, ctx, glyphs, c.origin, size, at, p);
+            }
+            if !over_fill {
+                paint_fill(scene, ctx, at);
+            }
+            if blurred {
+                scene.pop_layer();
+            }
         }
         if isolate {
             scene.pop_layer();
@@ -418,6 +469,26 @@ fn draw_overlays(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blur_kernel() {
+        assert_eq!(blur_taps(0.05), vec![(DVec2::ZERO, 1.0)]);
+        for sigma in [0.5, 3.0, 10.0, 14.0] {
+            let taps = blur_taps(sigma);
+            let sum: f64 = taps.iter().map(|t| t.1).sum();
+            assert!((sum - 1.0).abs() < 1e-12);
+            // Centré, variance σ² par axe.
+            let mean: DVec2 = taps.iter().map(|&(d, w)| d * w).sum();
+            assert!(mean.length() < 1e-9);
+            let var: f64 = taps.iter().map(|&(d, w)| d.x * d.x * w).sum();
+            assert!(
+                (var.sqrt() / sigma - 1.0).abs() < 0.15,
+                "σ {sigma} → {}",
+                var.sqrt()
+            );
+            assert!(taps.len() <= 81);
+        }
+    }
 
     #[test]
     fn css_gradient_lines() {
