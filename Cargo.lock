@@ -12,3 +12,11 @@ dependencies = [
 [[package]]
 name = "kinetik-core"
 version = "0.1.0"
+
+[[package]]
+name = "kinetik-text"
+version = "0.1.0"
+dependencies = [
+ "kinetik-anim",
+ "kinetik-core",
+]
