@@ -6,11 +6,11 @@
 
 ## Phase 0 — Fondations du workspace
 Docs : `docs/engine/architecture.md`, `docs/platform/plateformes-et-packaging.md`
-- [ ] Vérifier / installer les dépendances Arch : `sudo pacman -S --needed rust ffmpeg vulkan-icd-loader fontconfig pkgconf libxkbcommon wayland` (+ le pilote Vulkan du GPU). Demander à l'utilisateur avant tout `sudo`.
-- [ ] `git init`, `.gitignore` (target/, *.mp4, stills/).
-- [ ] Workspace Cargo avec les 11 crates vides de `architecture.md`, édition 2024, `resolver = "3"`.
-- [ ] CI locale : `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`.
-- [ ] Copier les polices libres (OFL) dans `assets/fonts/` : Shippori Mincho, Dela Gothic One, Zen Kaku Gothic New, Bodoni Moda, Inter, Archivo Black. Elles sont récupérables depuis `@fontsource` ou Google Fonts. Ajouter les fichiers de licence.
+- [x] Vérifier / installer les dépendances Arch : `sudo pacman -S --needed rust ffmpeg vulkan-icd-loader fontconfig pkgconf libxkbcommon wayland` (+ le pilote Vulkan du GPU). Demander à l'utilisateur avant tout `sudo`.
+- [x] `git init`, `.gitignore` (target/, *.mp4, stills/).
+- [x] Workspace Cargo avec les 11 crates vides de `architecture.md`, édition 2024, `resolver = "3"`.
+- [x] CI locale : `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`.
+- [x] Copier les polices libres (OFL) dans `assets/fonts/` : Shippori Mincho, Dela Gothic One, Zen Kaku Gothic New, Bodoni Moda, Inter, Archivo Black. Elles sont récupérables depuis `@fontsource` ou Google Fonts. Ajouter les fichiers de licence.
 **Acceptation :** `cargo build --workspace` et `cargo test --workspace` passent.
 
 ## Phase 1 — Cœur : modèle de données et animation
@@ -104,3 +104,10 @@ Docs : `06-motion-blur-rendu.md`, `plateformes-et-packaging.md`
 
 ## Journal des décisions
 _(à compléter pendant l'exécution : date, décision, raison)_
+
+- **2026-12-09 — Phase 0.** Dépendances Arch déjà présentes (rustup → Rust 1.100, ffmpeg 9.1, `vulkan-radeon` pour le GPU AMD Lucienne) : aucun `sudo` nécessaire.
+- **2026-12-09 — Lints.** `clippy::unwrap_used = "deny"` au niveau du workspace (autorisé dans les tests via `clippy.toml`) pour faire respecter la règle « pas de `unwrap()` » ; `unsafe_code = "deny"`.
+- **2026-12-09 — Dépendances inter-crates.** Pas déclarées tant que les crates sont vides (Cargo signale `unused_dependencies`) ; on les ajoute au fil des phases dans `[workspace.dependencies]`.
+- **2026-12-09 — Binaires.** `kinetik-ui` produit le binaire `kinetik`, `kinetik-cli` le binaire `kinetik-cli` (noms attendus par le PKGBUILD).
+- **2026-12-09 — Polices.** Depuis `google/fonts` (OFL). Seulement les graisses utilisées (Shippori 400/600/700, Zen Kaku 400/700/900, fontes variables pour Inter et Bodoni Moda) : ~36 Mo au lieu de ~70. Fontes variables renommées en `*-VF.ttf`. Détails dans `assets/fonts/README.md`.
+- **2026-12-09 — Icône.** `assets/branding/kinetik.svg` = copie de `Icon/512.svg`.
