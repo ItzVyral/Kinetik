@@ -9,10 +9,8 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
+glam.workspace = true
 kinetik-core.workspace = true
 
 [lints]
 workspace = true
-
-[dev-dependencies]
-glam.workspace = true
