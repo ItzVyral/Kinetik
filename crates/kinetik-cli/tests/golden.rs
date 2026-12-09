@@ -150,3 +150,60 @@ fn text_zutto_outline_gradient() {
 fn text_vertical() {
     golden("text-vertical", "tests/golden/text-vertical.kinetik", 0.0);
 }
+
+// Presets de texte (examples/presets) à un instant en cours d'animation.
+
+#[test]
+fn preset_rise() {
+    golden("preset-rise", "examples/presets/rise.kinetik", 0.55);
+}
+
+#[test]
+fn preset_pop() {
+    golden("preset-pop", "examples/presets/pop.kinetik", 0.55);
+}
+
+#[test]
+fn preset_slide() {
+    golden("preset-slide", "examples/presets/slide.kinetik", 0.55);
+}
+
+#[test]
+fn preset_glitch() {
+    golden("preset-glitch", "examples/presets/glitch.kinetik", 0.55);
+}
+
+#[test]
+fn preset_typewriter() {
+    golden("preset-typewriter", "examples/presets/typewriter.kinetik", 0.9);
+}
+
+#[test]
+fn preset_decode() {
+    golden("preset-decode", "examples/presets/decode.kinetik", 0.55);
+}
+
+#[test]
+fn preset_color_flicker() {
+    golden("preset-color-flicker", "examples/presets/color-flicker.kinetik", 0.55);
+}
+
+#[test]
+fn preset_fill_wipe() {
+    golden("preset-fill-wipe", "examples/presets/fill-wipe.kinetik", 0.55);
+}
+
+#[test]
+fn preset_block_reveal() {
+    golden("preset-block-reveal", "examples/presets/block-reveal.kinetik", 0.77);
+}
+
+#[test]
+fn preset_wave() {
+    golden("preset-wave", "examples/presets/wave.kinetik", 3.5);
+}
+
+#[test]
+fn preset_kinetic_hit() {
+    golden("preset-kinetic-hit", "examples/presets/kinetic-hit.kinetik", 0.82);
+}

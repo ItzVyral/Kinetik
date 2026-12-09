@@ -1,0 +1,57 @@
+(
+  version: 1,
+  comps: {
+    "main": (
+      name: "Preset block-reveal",
+      size: (1280, 720),
+      fps: (30, 1),
+      duration: 4.0,
+      bg: "#EFEEF1",
+      tempo: (
+        bpm: 117.0,
+        offset: 0.0,
+        beats_per_bar: 4,
+      ),
+      layers: [
+        (
+          name: "NIGHT DANCER",
+          kind: Text((
+            text: "NIGHT DANCER",
+            font: "Bodoni Moda",
+            weight: 700.0,
+            size: 150.0,
+            fill: "#111113",
+            align: Center,
+            animators: [
+              Preset(BlockReveal(
+                start_beats: 0.5,
+              )),
+            ],
+          )),
+          transform: (
+            position: (640.0, 280.0),
+          ),
+        ),
+        (
+          name: "今夜",
+          kind: Text((
+            text: "今夜",
+            font: "Zen Kaku Gothic New",
+            weight: 900.0,
+            size: 230.0,
+            fill: "#111113",
+            align: Center,
+            animators: [
+              Preset(BlockReveal(
+                start_beats: 0.5,
+              )),
+            ],
+          )),
+          transform: (
+            position: (640.0, 600.0),
+          ),
+        ),
+      ],
+    ),
+  },
+)
