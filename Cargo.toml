@@ -27,7 +27,7 @@ kurbo = "0.13"
 serde = { version = "1", features = ["derive"] }
 ron = "0.12"
 vello = "0.12"
-parley = "0.14"
+parley = { version = "0.14", features = ["complex-scripts"] }
 harfrust = "0.16"
 skrifa = "0.50"
 unicode-segmentation = "1"

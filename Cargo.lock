@@ -766,6 +766,7 @@ dependencies = [
  "kinetik-anim",
  "kinetik-core",
  "kinetik-shapes",
+ "kinetik-text",
  "pollster",
  "vello",
 ]
