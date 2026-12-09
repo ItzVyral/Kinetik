@@ -49,6 +49,9 @@ enum Cmd {
         /// Échoue si un caractère n'a de glyphe dans aucune police (« tofu »).
         #[arg(long)]
         strict_glyphs: bool,
+        /// Vidéo muette même si la composition a une piste audio.
+        #[arg(long)]
+        no_audio: bool,
     },
     /// Affiche les compositions d'un projet.
     Info { project: PathBuf },
@@ -64,6 +67,21 @@ enum Cmd {
         /// Volume linéaire (0 = muet, l'horloge tourne quand même).
         #[arg(long, default_value_t = 1.0)]
         volume: f32,
+    },
+    /// Rapport de synchro d'une vidéo rendue : hausses de mouvement selon la phase du temps.
+    SyncReport {
+        video: PathBuf,
+        /// Projet d'où lire le tempo (BPM et décalage de la composition).
+        #[arg(long)]
+        project: Option<PathBuf>,
+        #[arg(short, long)]
+        comp: Option<String>,
+        /// Tempo, si pas de projet.
+        #[arg(long)]
+        bpm: Option<f64>,
+        /// Temps (s) d'un temps dans la vidéo, si pas de projet.
+        #[arg(long, default_value_t = 0.0)]
+        first_beat: f64,
     },
     /// Analyse une piste audio : tempo, phase, premier temps fort, sections, écarts à la grille.
     Analyze {
@@ -111,6 +129,31 @@ struct RenderOptions<'a> {
     crf: u8,
     system_fonts: bool,
     strict_glyphs: bool,
+    audio: bool,
+    /// Dossier du projet : base des chemins d'assets relatifs.
+    project_dir: &'a Path,
+}
+
+/// Piste audio de l'export d'après la composition (`None` si elle n'en a pas).
+fn audio_track(
+    project: &Project,
+    c: &Composition,
+    dir: &Path,
+) -> Result<Option<kinetik_export::AudioTrack>> {
+    let Some(a) = &c.audio else { return Ok(None) };
+    let asset = project
+        .assets
+        .get(&a.asset)
+        .ok_or_else(|| format!("asset audio « {} » introuvable dans le projet", a.asset))?;
+    let path = dir.join(&asset.path);
+    if !path.exists() {
+        return Err(format!("fichier audio introuvable : {}", path.display()));
+    }
+    let duration = c.frame_count() as f64 / c.fps.fps();
+    let mut track = kinetik_export::AudioTrack::new(path, a.start_in_file, duration);
+    track.fade_in = a.fade_in;
+    track.fade_out = a.fade_out;
+    Ok(Some(track))
 }
 
 fn render(project_path: &Path, output: &Path, opts: &RenderOptions<'_>) -> Result<()> {
@@ -163,6 +206,9 @@ fn render_output(
             let (w, h) = c.size;
             let mut settings = H264Settings::new(w, h, c.fps);
             settings.crf = crf;
+            if opts.audio {
+                settings.audio = audio_track(project, c, opts.project_dir)?;
+            }
             let mut enc = FfmpegEncoder::spawn(output, settings).map_err(|e| e.to_string())?;
             let count = c.frame_count();
             let start = Instant::now();
@@ -252,6 +298,93 @@ fn play(path: &Path, from: f64, seconds: f64, volume: f32) -> Result<()> {
     Ok(())
 }
 
+/// Cadence d'une vidéo (ffprobe).
+fn video_fps(video: &Path) -> Result<f64> {
+    let out = std::process::Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=r_frame_rate",
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(video)
+        .output()
+        .map_err(|e| format!("ffprobe : {e}"))?;
+    let txt = String::from_utf8_lossy(&out.stdout);
+    let (n, d) = txt.trim().split_once('/').unwrap_or((txt.trim(), "1"));
+    match (n.parse::<f64>(), d.parse::<f64>()) {
+        (Ok(n), Ok(d)) if n > 0.0 && d > 0.0 => Ok(n / d),
+        _ => Err(format!(
+            "cadence illisible pour {} : « {} »",
+            video.display(),
+            txt.trim()
+        )),
+    }
+}
+
+fn sync_report(
+    video: &Path,
+    project: Option<&Path>,
+    comp: Option<&str>,
+    bpm: Option<f64>,
+    first_beat: f64,
+) -> Result<()> {
+    let (bpm, first_beat) = match project {
+        Some(p) => {
+            let project = kinetik_io::load_project(p).map_err(|e| e.to_string())?;
+            let (_, c) = pick_comp(&project, comp)?;
+            let tempo = c.tempo.ok_or("la composition n'a pas de tempo")?;
+            (tempo.bpm, tempo.offset)
+        }
+        None => (bpm.ok_or("indiquer --project ou --bpm")?, first_beat),
+    };
+    let fps = video_fps(video)?;
+    // Images réduites en niveaux de gris : le mouvement global suffit.
+    let (w, h) = (192usize, 108usize);
+    let out = std::process::Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(video)
+        .args([
+            "-vf",
+            &format!("scale={w}:{h},format=gray"),
+            "-f",
+            "rawvideo",
+            "-",
+        ])
+        .output()
+        .map_err(|e| format!("ffmpeg : {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "ffmpeg : {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    let frames: Vec<Vec<u8>> = out.stdout.chunks_exact(w * h).map(<[u8]>::to_vec).collect();
+    let motion = kinetik_audio::motion_energy(&frames);
+    let report = kinetik_audio::SyncReport::new(&motion, fps, bpm, first_beat);
+    println!(
+        "{} : {} images à {fps:.3} img/s, {bpm} BPM, premier temps à {first_beat} s",
+        video.display(),
+        frames.len()
+    );
+    print!("{}", report.chart(40));
+    let d = report.dominant();
+    println!(
+        "pic dominant : phase {:.3}{}",
+        d as f64 / kinetik_audio::PHASE_BINS as f64,
+        if d == 0 {
+            " (sur le temps)"
+        } else {
+            " (hors du temps : vérifier le calage)"
+        }
+    );
+    Ok(())
+}
+
 fn analyze(path: &Path, beats: bool) -> Result<()> {
     let start = Instant::now();
     let clip = kinetik_audio::decode_file(path).map_err(|e| e.to_string())?;
@@ -314,6 +447,7 @@ fn main() -> ExitCode {
             crf,
             no_system_fonts,
             strict_glyphs,
+            no_audio,
         } => render(
             project,
             output,
@@ -323,10 +457,25 @@ fn main() -> ExitCode {
                 crf: *crf,
                 system_fonts: !no_system_fonts,
                 strict_glyphs: *strict_glyphs,
+                audio: !no_audio,
+                project_dir: project.parent().unwrap_or(Path::new(".")),
             },
         ),
         Cmd::Info { project } => info(project),
         Cmd::Analyze { audio, beats } => analyze(audio, *beats),
+        Cmd::SyncReport {
+            video,
+            project,
+            comp,
+            bpm,
+            first_beat,
+        } => sync_report(
+            video,
+            project.as_deref(),
+            comp.as_deref(),
+            *bpm,
+            *first_beat,
+        ),
         Cmd::Play {
             audio,
             from,
