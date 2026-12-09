@@ -1,0 +1,27 @@
+(
+  version: 1,
+  comps: {
+    "main": (
+      name: "「好きって言って」 en Shippori Mincho",
+      size: (960, 200),
+      fps: (30, 1),
+      duration: 2.0,
+      bg: "#EFEEF1",
+      layers: [
+        (
+          name: "citation",
+          kind: Text((
+            text: "「好きって言って」",
+            font: "Shippori Mincho",
+            weight: 600.0,
+            size: 96.0,
+            fill: "#111113",
+          )),
+          transform: (
+            position: (40.0, 135.0),
+          ),
+        ),
+      ],
+    ),
+  },
+)

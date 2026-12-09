@@ -1,0 +1,40 @@
+(
+  version: 1,
+  comps: {
+    "main": (
+      name: "ずっと en contour + remplissage dégradé",
+      size: (760, 300),
+      fps: (30, 1),
+      duration: 2.0,
+      bg: "#EFEEF1",
+      layers: [
+        (
+          name: "ずっと",
+          kind: Text((
+            text: "ずっと",
+            font: "Zen Kaku Gothic New",
+            weight: 900.0,
+            size: 230.0,
+            fill: None,
+            gradient: (
+              stops: [
+                (0.0, "#F7B441"),
+                (0.45, "#FFD58A"),
+                (1.0, "#FF9B30"),
+              ],
+            ),
+            stroke: (
+              color: "#111113",
+              width: 2.5,
+              over_fill: false,
+            ),
+            tracking: -20.0,
+          )),
+          transform: (
+            position: (40.0, 230.0),
+          ),
+        ),
+      ],
+    ),
+  },
+)

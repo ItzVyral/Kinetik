@@ -1,0 +1,27 @@
+(
+  version: 1,
+  comps: {
+    "main": (
+      name: "ねえ、 en Dela Gothic One",
+      size: (640, 260),
+      fps: (30, 1),
+      duration: 2.0,
+      bg: "#EFEEF1",
+      layers: [
+        (
+          name: "ねえ、",
+          kind: Text((
+            text: "ねえ、",
+            font: "Dela Gothic One",
+            size: 190.0,
+            fill: "#111113",
+            align: Center,
+          )),
+          transform: (
+            position: (320.0, 200.0),
+          ),
+        ),
+      ],
+    ),
+  },
+)

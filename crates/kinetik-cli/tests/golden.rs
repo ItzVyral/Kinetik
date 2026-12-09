@@ -35,7 +35,13 @@ fn golden(name: &str, project: &str, t: f64) {
     let status = Command::new(env!("CARGO_BIN_EXE_kinetik-cli"))
         .arg("render")
         .arg(root.join(project))
-        .args(["--frame", &t.to_string(), "-o"])
+        .args([
+            "--no-system-fonts",
+            "--strict-glyphs",
+            "--frame",
+            &t.to_string(),
+            "-o",
+        ])
         .arg(&actual)
         .stderr(std::process::Stdio::null())
         .status()
@@ -123,4 +129,24 @@ fn groups() {
 #[test]
 fn layers() {
     golden("layers", "tests/golden/layers.kinetik", 0.0);
+}
+
+#[test]
+fn text_suki_shippori_mincho() {
+    golden("text-suki", "tests/golden/text-suki.kinetik", 0.0);
+}
+
+#[test]
+fn text_nee_dela_gothic() {
+    golden("text-nee", "tests/golden/text-nee.kinetik", 0.0);
+}
+
+#[test]
+fn text_zutto_outline_gradient() {
+    golden("text-zutto", "tests/golden/text-zutto.kinetik", 0.0);
+}
+
+#[test]
+fn text_vertical() {
+    golden("text-vertical", "tests/golden/text-vertical.kinetik", 0.0);
 }

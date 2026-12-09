@@ -1,0 +1,28 @@
+(
+  version: 1,
+  comps: {
+    "main": (
+      name: "Texte vertical",
+      size: (300, 420),
+      fps: (30, 1),
+      duration: 2.0,
+      bg: "#EFEEF1",
+      layers: [
+        (
+          name: "vertical",
+          kind: Text((
+            text: "夜のはじまり、\n「今夜」",
+            font: "Zen Kaku Gothic New",
+            weight: 700.0,
+            size: 48.0,
+            fill: "#111113",
+            vertical: true,
+          )),
+          transform: (
+            position: (220.0, 30.0),
+          ),
+        ),
+      ],
+    ),
+  },
+)

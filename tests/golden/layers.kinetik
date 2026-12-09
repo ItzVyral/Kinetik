@@ -37,13 +37,16 @@
       layers: [
         (
           id: 1,
-          name: "texte ignoré",
+          name: "texte",
           kind: Text((
             text: "phase 3",
             font: "Inter",
             size: 40.0,
             fill: "#111113",
           )),
+          transform: (
+            position: (16.0, 44.0),
+          ),
         ),
         (
           id: 2,
