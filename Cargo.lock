@@ -14,6 +14,16 @@ name = "kinetik-core"
 version = "0.1.0"
 
 [[package]]
+name = "kinetik-render"
+version = "0.1.0"
+dependencies = [
+ "kinetik-anim",
+ "kinetik-core",
+ "kinetik-shapes",
+ "kinetik-text",
+]
+
+[[package]]
 name = "kinetik-shapes"
 version = "0.1.0"
 dependencies = [

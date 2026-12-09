@@ -1,0 +1,18 @@
+[package]
+name = "kinetik-render"
+description = "Scène vers Vello, 2,5D, effets et motion blur"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+kinetik-core.workspace = true
+kinetik-anim.workspace = true
+kinetik-text.workspace = true
+kinetik-shapes.workspace = true
+
+[lints]
+workspace = true
