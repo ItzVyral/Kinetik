@@ -1,0 +1,196 @@
+(
+  version: 1,
+  assets: {
+    "night_dancer": (
+      path: "audio/NIGHT DANCER.mp3",
+    ),
+  },
+  comps: {
+    "main": (
+      name: "Exemple minimal — tous les types de la phase 1",
+      size: (1920, 1080),
+      fps: (30, 1),
+      duration: 20.513,
+      bg: "#EFEEF1",
+      tempo: (
+        bpm: 117.0,
+        offset: 0.0,
+        beats_per_bar: 4,
+      ),
+      audio: (
+        asset: "night_dancer",
+        start_in_file: 74.04,
+        fade_out: 1.6,
+      ),
+      motion_blur: (
+        enabled: true,
+        shutter_angle: 270.0,
+        shutter_phase: -135.0,
+        samples: 8,
+      ),
+      layers: [
+        (
+          id: 1,
+          name: "ねえ、",
+          kind: Text((
+            text: "ねえ、",
+            font: "Dela Gothic One",
+            size: 190.0,
+            fill: "#111113",
+          )),
+          transform: (
+            position: Animated([
+              (
+                t_beats: 0.5,
+                v: (1100.0, 220.0),
+                ease_out: Named(OutExpo),
+              ),
+              (
+                t_beats: 1.5,
+                v: (1100.0, 120.0),
+              ),
+            ]),
+            scale: Animated([
+              (
+                t_beats: 0.5,
+                v: (0.0, 0.0),
+                ease_out: Named(OutBackStrong),
+              ),
+              (
+                t_beats: 1.0,
+                v: (100.0, 100.0),
+              ),
+            ]),
+          ),
+          in_beats: 0.0,
+          out_beats: 9.25,
+          parent: 4,
+        ),
+        (
+          id: 2,
+          name: "zigzag",
+          kind: Shape((
+            groups: [
+              (
+                name: "trait",
+                items: [
+                  Path(
+                    path: Static((
+                      vertices: [
+                        (
+                          point: (20.0, 40.0),
+                          out_tangent: (120.0, -30.0),
+                        ),
+                        (
+                          point: (330.0, 30.0),
+                          in_tangent: (-30.0, -30.0),
+                        ),
+                        (
+                          point: (340.0, 150.0),
+                        ),
+                      ],
+                    )),
+                  ),
+                  Stroke(
+                    color: Static("#FF7300"),
+                    width: Static(44.0),
+                    opacity: Static(100.0),
+                  ),
+                ],
+              ),
+            ],
+          )),
+          transform: (
+            anchor: Static((180.0, 95.0)),
+            position: Static((960.0, 540.0)),
+            rotation: Animated([
+              (
+                t: 0.0,
+                v: 0.0,
+                ease_out: Bezier(
+                  influence: 80.0,
+                  speed: 0.0,
+                ),
+              ),
+              (
+                t: 2.0,
+                v: 12.0,
+                ease_in: Bezier(
+                  influence: 80.0,
+                  speed: 0.0,
+                ),
+                ease_out: Hold,
+              ),
+              (
+                t: 3.0,
+                v: -4.0,
+                ease_out: Spring((
+                  stiffness: 170.0,
+                  damping: 16.0,
+                  mass: 1.0,
+                  velocity: 0.0,
+                )),
+              ),
+              (
+                t: 4.0,
+                v: 0.0,
+              ),
+            ]),
+            opacity: Animated([
+              (
+                t_beats: 0.0,
+                v: 0.0,
+                ease_out: CubicBezier(0.16, 1.0, 0.3, 1.0),
+              ),
+              (
+                t_beats: 0.25,
+                v: 100.0,
+              ),
+            ]),
+          ),
+          in_beats: 4.0,
+          start_beats: 4.0,
+          stretch: 50.0,
+          blend: Multiply,
+        ),
+        (
+          id: 3,
+          name: "fond",
+          kind: Solid((
+            color: (
+              r: 0.1,
+              g: 0.2,
+              b: 0.3,
+              a: 1.0,
+            ),
+          )),
+          switches: (
+            locked: true,
+            shy: true,
+          ),
+        ),
+        (
+          id: 4,
+          name: "contrôleur",
+          kind: Null,
+          transform: (
+            position: Static((40.0, 0.0)),
+          ),
+          switches: (
+            visible: false,
+          ),
+        ),
+      ],
+      markers: [
+        (
+          t_beats: 140.0,
+          label: "refrain (mesure 36)",
+        ),
+        (
+          t: 92.5,
+          label: "changement de section",
+        ),
+      ],
+    ),
+  },
+)
