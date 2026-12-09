@@ -2,9 +2,11 @@
 //!
 //! Cette crate n'a **aucune** dépendance GPU, UI ou I/O (cf. `CLAUDE.md`).
 
+pub mod animatable;
 pub mod color;
 pub mod path;
 
+pub use animatable::Animatable;
 pub use color::Color;
 pub use glam::{DMat4, DVec2, DVec3};
 pub use path::{Path, Vertex};
