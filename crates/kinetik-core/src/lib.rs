@@ -6,12 +6,14 @@ pub mod animatable;
 pub mod color;
 pub mod ease;
 pub mod path;
+pub mod time;
 
 pub use animatable::Animatable;
 pub use color::Color;
 pub use ease::{Ease, EasingFn, SpringParams};
 pub use glam::{DMat4, DVec2, DVec3};
 pub use path::{Path, Vertex};
+pub use time::{FrameRate, Tempo, resolve_time};
 
 /// Version du format de projet `.kinetik` produit par cette version du moteur.
 pub const PROJECT_FORMAT_VERSION: u32 = 1;
