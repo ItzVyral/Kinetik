@@ -13,6 +13,7 @@ pub mod path;
 pub mod path_svg;
 pub mod project;
 pub mod property;
+pub mod shape;
 pub mod time;
 pub mod transform;
 
@@ -23,14 +24,15 @@ pub use ease::{Ease, EasingFn, SpringParams};
 pub use format::{FormatError, from_ron_str, to_ron_string};
 pub use glam::{DMat4, DVec2, DVec3};
 pub use gradient::Gradient;
-pub use layer::{
-    BlendMode, Layer, LayerId, LayerKind, ShapeGroup, ShapeItem, ShapeLayer, SolidLayer, Switches,
-    TextLayer,
-};
+pub use layer::{BlendMode, Layer, LayerId, LayerKind, SolidLayer, Switches, TextLayer};
 pub use path::{Path, Vertex};
 pub use path_svg::ParsePathError;
 pub use project::{Asset, Project};
 pub use property::{Keyframe, Property};
+pub use shape::{
+    FillRule, GradientKind, LineCap, LineJoin, PolystarKind, ShapeGroup, ShapeItem, ShapeLayer,
+    TrimMode,
+};
 pub use time::{FrameRate, Tempo, resolve_time};
 pub use transform::Transform;
 

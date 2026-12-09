@@ -200,6 +200,44 @@ mod tests {
     }
 
     #[test]
+    fn doc_zigzag_layer_parses() {
+        // Calque « zigzag » de docs/engine/format-projet.md, tel quel.
+        let src = r##"(version: 1, comps: { "main": (
+            name: "m", size: (1920, 1080), fps: (30, 1), duration: 20.513, bg: "#EFEEF1",
+            tempo: Some((bpm: 117.0, offset: 0.0, beats_per_bar: 4)),
+            layers: [(
+              name: "zigzag", kind: Shape((
+                groups: [ ( items: [
+                  Path(points: "M20 40 C 140 10, 300 0, 330 30 C 350 60, 60 100, 40 130 C 20 160, 320 120, 340 150"),
+                  Stroke(color: "#FF7300", width: 44.0, cap: Round, join: Round),
+                  TrimPaths(end: Animated([ (t_beats: 5.0, v: 0.0, ease_out: Named(InOutCubic)), (t_beats: 5.7, v: 100.0) ])),
+                ]) ],
+              )),
+              in_beats: 0.0, out_beats: 9.25,
+            )],
+        )})"##;
+        let p = from_ron_str(src).unwrap();
+        let LayerKind::Shape(shape) = &p.comp("main").unwrap().layers[0].kind else {
+            panic!()
+        };
+        let items = &shape.groups[0].items;
+        assert_eq!(items.len(), 3);
+        assert!(
+            matches!(&items[0], crate::ShapeItem::Path { path: Property::Static(path) } if path.len() == 4)
+        );
+        assert!(matches!(
+            &items[1],
+            crate::ShapeItem::Stroke {
+                cap: crate::LineCap::Round,
+                ..
+            }
+        ));
+        assert!(
+            matches!(&items[2], crate::ShapeItem::TrimPaths { end: Property::Animated(k), .. } if k.len() == 2)
+        );
+    }
+
+    #[test]
     fn newer_versions_are_rejected() {
         let src = "(version: 99, comps: {})";
         assert!(matches!(

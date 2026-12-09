@@ -80,8 +80,93 @@
                   Stroke(
                     color: "#FF7300",
                     width: 44.0,
-                    opacity: 100.0,
+                    cap: Round,
+                    join: Round,
                   ),
+                  TrimPaths(
+                    end: Animated([
+                      (
+                        t_beats: 5.0,
+                        v: 0.0,
+                        ease_out: Named(InOutCubic),
+                      ),
+                      (
+                        t_beats: 5.7,
+                        v: 100.0,
+                      ),
+                    ]),
+                  ),
+                  Group((
+                    name: "pastille",
+                    items: [
+                      Ellipse(
+                        size: (40.0, 40.0),
+                        position: (340.0, 150.0),
+                      ),
+                      Polystar(
+                        points: 6.0,
+                        rotation: Animated([
+                          (
+                            t: 0.0,
+                            v: 0.0,
+                          ),
+                          (
+                            t: 4.0,
+                            v: 360.0,
+                          ),
+                        ]),
+                        outer_radius: 30.0,
+                        inner_radius: 12.0,
+                      ),
+                      Rect(
+                        size: (80.0, 40.0),
+                        roundness: 8.0,
+                        reversed: true,
+                      ),
+                      GradientFill(
+                        kind: Radial,
+                        start: (340.0, 150.0),
+                        end: (380.0, 150.0),
+                        stops: [
+                          (0.0, "#FFD20A"),
+                          (1.0, "#FF730000"),
+                        ],
+                        rule: EvenOdd,
+                      ),
+                      GradientStroke(
+                        stops: Animated([
+                          (
+                            t: 0.0,
+                            v: [
+                              (0.0, "#1236FF"),
+                              (1.0, "#111113"),
+                            ],
+                          ),
+                          (
+                            t: 1.0,
+                            v: [
+                              (0.0, "#FFFFFF"),
+                              (1.0, "#111113"),
+                            ],
+                          ),
+                        ]),
+                        width: 3.0,
+                        dashes: [
+                          6.0,
+                          4.0,
+                        ],
+                        dash_offset: 2.0,
+                      ),
+                      Fill(
+                        color: "#1236FF",
+                        opacity: 80.0,
+                      ),
+                    ],
+                    transform: (
+                      position: (10.0, 0.0),
+                      rotation: 15.0,
+                    ),
+                  )),
                 ],
               ),
             ],

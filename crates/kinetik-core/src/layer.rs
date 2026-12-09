@@ -1,7 +1,6 @@
 //! Calques (`docs/after-effects/01-concepts-fondamentaux.md` §1 et §4).
 
-use crate::{Color, Path, Property, Tempo, Transform, resolve_time};
-use glam::DVec2;
+use crate::{Color, ShapeLayer, Tempo, Transform, resolve_time};
 use serde::{Deserialize, Serialize};
 
 /// Identifiant stable d'un calque dans sa composition (cible du parentage).
@@ -85,46 +84,6 @@ pub struct TextLayer {
     pub size: f64,
     #[serde(default)]
     pub fill: Color,
-}
-
-/// Élément d'un groupe de formes (minimal ; enrichi en phase 2 : Trim Paths, dégradés…).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub enum ShapeItem {
-    Rect {
-        size: Property<DVec2>,
-        position: Property<DVec2>,
-        roundness: Property<f64>,
-    },
-    Ellipse {
-        size: Property<DVec2>,
-        position: Property<DVec2>,
-    },
-    Path {
-        path: Property<Path>,
-    },
-    Fill {
-        color: Property<Color>,
-        opacity: Property<f64>,
-    },
-    Stroke {
-        color: Property<Color>,
-        width: Property<f64>,
-        opacity: Property<f64>,
-    },
-}
-
-/// Groupe de formes (les éléments s'empilent, le premier est dessiné au-dessus, comme dans AE).
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-pub struct ShapeGroup {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    pub items: Vec<ShapeItem>,
-}
-
-/// Calque de formes.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-pub struct ShapeLayer {
-    pub groups: Vec<ShapeGroup>,
 }
 
 /// Nature d'un calque.
