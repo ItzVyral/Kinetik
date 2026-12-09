@@ -6,9 +6,11 @@
 //! colors using 1.0 gamma » désactivé) et des navigateurs, donc de la vidéo de référence. Une
 //! option de fusion linéaire viendra avec les effets (phase 8).
 
+use crate::text::{TextCtx, draw_text};
 use kinetik_anim::{evaluate_transform, world_matrices};
 use kinetik_core::{BlendMode, Color, Composition, FillRule, Gradient, Layer, LayerKind, Project};
 use kinetik_shapes::{Brush, DrawOp, PaintStyle, affine_from_mat4, evaluate_shape};
+use kinetik_text::FontDb;
 use vello::Scene;
 use vello::kurbo::{Affine, Rect};
 use vello::peniko::{self, BlendMode as PenikoBlend, Compose, Fill, Mix};
@@ -94,7 +96,7 @@ fn layer_is_drawn(layer: &Layer, comp: &Composition, t: f64, any_solo: bool) -> 
         && layer.is_active(t, comp.tempo.as_ref(), comp.duration)
         && matches!(
             layer.kind,
-            LayerKind::Solid(_) | LayerKind::Shape(_) | LayerKind::Comp(_)
+            LayerKind::Solid(_) | LayerKind::Shape(_) | LayerKind::Text(_) | LayerKind::Comp(_)
         )
 }
 
@@ -103,6 +105,7 @@ fn build_comp(
     comp: &Composition,
     t: f64,
     scene: &mut Scene,
+    ctx: &mut TextCtx<'_>,
     base: Affine,
     depth: u32,
 ) {
@@ -150,11 +153,12 @@ fn build_comp(
                     draw_op(scene, affine, &op);
                 }
             }
+            LayerKind::Text(text) => draw_text(scene, ctx, text, local_t, tempo, affine),
             LayerKind::Comp(id) => {
                 if let Some(inner) = project.comps.get(id).filter(|_| depth < MAX_PRECOMP_DEPTH) {
                     // Une précomposition est découpée à ses propres dimensions, comme dans AE.
                     scene.push_clip_layer(Fill::NonZero, affine, &comp_rect(inner));
-                    build_comp(project, inner, local_t, scene, affine, depth + 1);
+                    build_comp(project, inner, local_t, scene, ctx, affine, depth + 1);
                     scene.pop_layer();
                 }
             }
@@ -166,8 +170,15 @@ fn build_comp(
     }
 }
 
-/// Scène Vello de `comp` à l'instant `t` (temps de comp, s), fond de comp compris.
-pub fn build_scene(project: &Project, comp: &Composition, t: f64) -> Scene {
+/// Scène Vello de `comp` à l'instant `t` (temps de comp, s), fond de comp compris. Les
+/// caractères sans glyphe rencontrés sont ajoutés à `missing` (sans doublon).
+pub fn build_scene(
+    project: &Project,
+    comp: &Composition,
+    t: f64,
+    fonts: &mut FontDb,
+    missing: &mut Vec<char>,
+) -> Scene {
     let mut scene = Scene::new();
     scene.fill(
         Fill::NonZero,
@@ -176,7 +187,8 @@ pub fn build_scene(project: &Project, comp: &Composition, t: f64) -> Scene {
         None,
         &comp_rect(comp),
     );
-    build_comp(project, comp, t, &mut scene, Affine::IDENTITY, 0);
+    let mut ctx = TextCtx { fonts, missing };
+    build_comp(project, comp, t, &mut scene, &mut ctx, Affine::IDENTITY, 0);
     scene
 }
 

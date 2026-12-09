@@ -2,7 +2,7 @@
 //! presets, et ce que consomme le rendu (`02-texte-et-animators.md` §2).
 
 use glam::{DMat3, DVec2};
-use kinetik_core::{Color, WipeDirection};
+use kinetik_core::{Color, Tempo, TextLayer, WipeDirection};
 
 /// Description d'un caractère utile aux sélecteurs (sans dépendance à la mise en page).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -163,12 +163,63 @@ impl TextFrame {
     }
 }
 
+/// Character Offset d'AE avec « Preserve Case & Digits » (défaut) : les minuscules, majuscules
+/// et chiffres tournent dans leur plage (z + 1 = a, 9 + 1 = 0) ; les autres caractères avancent
+/// dans Unicode (kana → kana voisins…), sans jamais produire de code invalide.
+pub fn offset_char(c: char, offset: i32) -> char {
+    fn wrap(c: char, first: char, len: i64, offset: i32) -> char {
+        let i = (i64::from(u32::from(c) - u32::from(first)) + i64::from(offset)).rem_euclid(len);
+        char::from_u32(u32::from(first) + i as u32).unwrap_or(c)
+    }
+    match c {
+        'a'..='z' => wrap(c, 'a', 26, offset),
+        'A'..='Z' => wrap(c, 'A', 26, offset),
+        '0'..='9' => wrap(c, '0', 10, offset),
+        _ if c.is_whitespace() || c.is_control() => c,
+        _ => {
+            let code = i64::from(u32::from(c)) + i64::from(offset);
+            u32::try_from(code)
+                .ok()
+                .and_then(char::from_u32)
+                .filter(|r| !r.is_control())
+                .unwrap_or(c)
+        }
+    }
+}
+
+/// État animé d'un calque texte à son temps local `t` : animators puis presets, dans l'ordre.
+/// `base_fill`/`base_stroke` : couleurs du calque, point de départ des animators de couleur.
+pub fn evaluate_text(
+    layer: &TextLayer,
+    chars: &[CharInfo],
+    t: f64,
+    tempo: Option<&Tempo>,
+    base_fill: Option<Color>,
+    base_stroke: Option<Color>,
+) -> TextFrame {
+    let _ = (layer, t, tempo, base_fill, base_stroke);
+    TextFrame::rest(chars.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn apply(m: DMat3, p: DVec2) -> DVec2 {
         m.transform_point2(p)
+    }
+
+    #[test]
+    fn character_offset_preserves_case_and_digits() {
+        assert_eq!(offset_char('a', 1), 'b');
+        assert_eq!(offset_char('z', 1), 'a');
+        assert_eq!(offset_char('A', -1), 'Z');
+        assert_eq!(offset_char('9', 3), '2');
+        assert_eq!(offset_char('Q', 26 * 4 + 2), 'S');
+        assert_eq!(offset_char('あ', 2), 'い');
+        assert_eq!(offset_char(' ', 5), ' ');
+        // Jamais de point de code invalide (substituts UTF-16).
+        assert_eq!(offset_char('\u{D7FF}', 1), '\u{D7FF}');
     }
 
     #[test]

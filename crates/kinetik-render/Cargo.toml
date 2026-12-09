@@ -14,6 +14,7 @@ kinetik-anim.workspace = true
 kinetik-core.workspace = true
 kinetik-shapes.workspace = true
 pollster.workspace = true
+kinetik-text.workspace = true
 vello.workspace = true
 
 [lints]

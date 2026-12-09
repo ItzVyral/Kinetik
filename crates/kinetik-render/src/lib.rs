@@ -6,12 +6,14 @@
 pub mod gpu;
 pub mod image;
 pub mod scene;
+mod text;
 
 pub use gpu::{GpuError, GpuRenderer};
 pub use image::{Image, max_abs_diff, ssim};
 pub use scene::{build_scene, to_peniko};
 
 use kinetik_core::Project;
+use kinetik_text::{FontDb, FontError};
 use std::fmt;
 
 /// Erreur de rendu.
@@ -19,6 +21,7 @@ use std::fmt;
 pub enum RenderError {
     UnknownComp(String),
     Gpu(GpuError),
+    Fonts(FontError),
 }
 
 impl fmt::Display for RenderError {
@@ -26,6 +29,7 @@ impl fmt::Display for RenderError {
         match self {
             RenderError::UnknownComp(id) => write!(f, "composition introuvable : « {id} »"),
             RenderError::Gpu(e) => e.fmt(f),
+            RenderError::Fonts(e) => write!(f, "polices : {e}"),
         }
     }
 }
@@ -42,13 +46,35 @@ impl From<GpuError> for RenderError {
 #[derive(Debug)]
 pub struct Renderer {
     gpu: GpuRenderer,
+    fonts: FontDb,
+    missing: Vec<char>,
 }
 
 impl Renderer {
+    /// Polices livrées + polices système en repli (`KINETIK_SYSTEM_FONTS=0` : livrées seules).
     pub fn new() -> Result<Self, RenderError> {
+        let system = std::env::var("KINETIK_SYSTEM_FONTS").map_or(true, |v| v != "0");
+        Self::with_system_fonts(system)
+    }
+
+    /// `system = false` : polices livrées uniquement, rendu identique sur toutes les machines
+    /// (golden tests).
+    pub fn with_system_fonts(system: bool) -> Result<Self, RenderError> {
+        let fonts = if system {
+            FontDb::new()
+        } else {
+            FontDb::bundled_only()
+        };
         Ok(Self {
             gpu: GpuRenderer::new()?,
+            fonts: fonts.map_err(RenderError::Fonts)?,
+            missing: Vec::new(),
         })
+    }
+
+    /// Caractères sans glyphe dans aucune police (« tofu ») rencontrés depuis la création.
+    pub fn missing_glyphs(&self) -> &[char] {
+        &self.missing
     }
 
     /// Nom du GPU utilisé.
@@ -66,7 +92,7 @@ impl Renderer {
         let comp = project
             .comp(comp_id)
             .ok_or_else(|| RenderError::UnknownComp(comp_id.to_owned()))?;
-        let scene = build_scene(project, comp, t);
+        let scene = build_scene(project, comp, t, &mut self.fonts, &mut self.missing);
         Ok(self.gpu.render(&scene, comp.size.0, comp.size.1)?)
     }
 }
