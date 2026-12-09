@@ -1,12 +1,6 @@
-//! Shape layers : générateurs (rect, ellipse, polystar, chemin) et modificateurs (Trim Paths, Repeater…).
+//! Shape layers : générateurs (rect, ellipse, polystar, chemin) et modificateurs (Trim Paths…).
 
-/// Nom de la crate (sert de test de fumée pour le workspace).
-pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
+pub mod generators;
+pub mod geometry;
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn crate_name() {
-        assert_eq!(super::CRATE_NAME, "kinetik-shapes");
-    }
-}
+pub use geometry::{affine_from_mat4, reversed, to_bez_path};

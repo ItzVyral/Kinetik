@@ -13,9 +13,13 @@ authors = ["Kinetik contributors"]
 [workspace.dependencies]
 # Crates internes
 kinetik-core = { path = "crates/kinetik-core" }
+kinetik-anim = { path = "crates/kinetik-anim" }
+kinetik-shapes = { path = "crates/kinetik-shapes" }
 
 # Externes
 glam = { version = "0.34", features = ["serde"] }
+# Même version que celle de vello (vello::kurbo).
+kurbo = "0.13"
 serde = { version = "1", features = ["derive"] }
 ron = "0.12"
 
