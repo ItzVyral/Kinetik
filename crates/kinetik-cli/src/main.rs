@@ -52,6 +52,19 @@ enum Cmd {
     },
     /// Affiche les compositions d'un projet.
     Info { project: PathBuf },
+    /// Joue une piste audio et affiche l'horloge audio face à l'horloge murale.
+    Play {
+        audio: PathBuf,
+        /// Départ (s).
+        #[arg(long, default_value_t = 0.0)]
+        from: f64,
+        /// Durée de lecture (s).
+        #[arg(long, default_value_t = 5.0)]
+        seconds: f64,
+        /// Volume linéaire (0 = muet, l'horloge tourne quand même).
+        #[arg(long, default_value_t = 1.0)]
+        volume: f32,
+    },
     /// Analyse une piste audio : tempo, phase, premier temps fort, sections, écarts à la grille.
     Analyze {
         /// Fichier audio (MP3, AAC, FLAC, WAV, Ogg).
@@ -200,6 +213,45 @@ fn info(project_path: &Path) -> Result<()> {
     Ok(())
 }
 
+fn play(path: &Path, from: f64, seconds: f64, volume: f32) -> Result<()> {
+    let clip = kinetik_audio::decode_file(path).map_err(|e| e.to_string())?;
+    let player = kinetik_audio::AudioPlayer::new(&clip).map_err(|e| e.to_string())?;
+    player.set_volume(volume);
+    player.seek(from);
+    player.play();
+    let start = Instant::now();
+    let mut last = -1.0;
+    let mut regressions = 0;
+    let mut offsets = Vec::new();
+    while start.elapsed().as_secs_f64() < seconds {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let t = player.time();
+        if t < last {
+            regressions += 1;
+        }
+        last = t;
+        let wall = start.elapsed().as_secs_f64();
+        offsets.push(t - from - wall);
+    }
+    player.pause();
+    // Après le démarrage (latence), l'horloge audio avance à la vitesse murale.
+    let tail = &offsets[offsets.len() / 4..];
+    let (lo, hi) = tail
+        .iter()
+        .fold((f64::MAX, f64::MIN), |(a, b), &x| (a.min(x), b.max(x)));
+    let drift = tail.last().copied().unwrap_or(0.0) - tail.first().copied().unwrap_or(0.0);
+    println!(
+        "sortie {} Hz ; horloge audio − horloge murale : {:.1} à {:.1} ms (dérive {:+.2} ms) ; {} retour(s) en arrière ; arrêt à {:.3} s",
+        player.sample_rate(),
+        lo * 1000.0,
+        hi * 1000.0,
+        drift * 1000.0,
+        regressions,
+        player.time()
+    );
+    Ok(())
+}
+
 fn analyze(path: &Path, beats: bool) -> Result<()> {
     let start = Instant::now();
     let clip = kinetik_audio::decode_file(path).map_err(|e| e.to_string())?;
@@ -275,6 +327,12 @@ fn main() -> ExitCode {
         ),
         Cmd::Info { project } => info(project),
         Cmd::Analyze { audio, beats } => analyze(audio, *beats),
+        Cmd::Play {
+            audio,
+            from,
+            seconds,
+            volume,
+        } => play(audio, *from, *seconds, *volume),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
