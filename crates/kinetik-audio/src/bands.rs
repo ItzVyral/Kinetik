@@ -1,7 +1,10 @@
 //! Enveloppes RMS par bande et flux d'attaque (`docs/engine/audio-sync.md` §2, étapes 1–2).
 //!
 //! Fenêtre de 10 ms avancée de 5 ms : la valeur `n` d'une enveloppe est centrée sur `n · HOP`,
-//! la valeur `n` d'un flux (montée entre `n − 1` et `n`) sur `(n − ½) · HOP`.
+//! la valeur `n` d'un flux sur `(n + ½) · HOP` : avec la compression log, une attaque franche
+//! se voit dès que le **bord avant** de la fenêtre l'atteint, soit entre les bords avant des
+//! fenêtres `n − 1` et `n` (`n · HOP + WINDOW/2 − HOP/2`). Le centre des fenêtres biaiserait la
+//! phase de ~5 ms vers l'avant.
 
 /// Pas d'analyse (s).
 pub const HOP: f64 = 0.005;
@@ -166,7 +169,7 @@ impl BandAnalysis {
 
 /// Valeur d'un flux au temps `t` (s), interpolée linéairement (0 hors du signal).
 pub fn flux_at(flux: &[f32], t: f64) -> f64 {
-    let x = t / HOP + 0.5;
+    let x = t / HOP - 0.5;
     if x < 0.0 {
         return 0.0;
     }
@@ -222,12 +225,12 @@ mod tests {
         assert_eq!(env.len(), 200);
         assert!(env[90] == 0.0 && (env[150] - std::f32::consts::FRAC_1_SQRT_2).abs() < 0.01);
         let flux = onset_flux(&env);
-        // Le pic du flux tombe sur l'attaque (0,5 s) à un pas près.
+        // Le pic du flux tombe sur l'attaque (0,5 s) au demi-pas près (quantification de 5 ms).
         let peak = (0..flux.len())
             .max_by(|&a, &b| flux[a].total_cmp(&flux[b]))
             .unwrap_or(0);
         assert!(
-            ((peak as f64 - 0.5) * HOP - 0.5).abs() <= HOP,
+            ((peak as f64 + 0.5) * HOP - 0.5).abs() <= 0.6 * HOP,
             "pic à {}",
             peak
         );

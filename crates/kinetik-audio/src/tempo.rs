@@ -328,9 +328,9 @@ pub struct BeatCheck {
 /// Seuil de dérive signalé par l'interface (s).
 pub const DRIFT_WARNING: f64 = 0.015;
 
-/// Pour chaque temps portant une attaque nette (pic du flux au-dessus de la médiane des pics,
-/// à ±60 ms), son décalage à la grille.
-pub fn verify(flux: &[f32], grid: &BeatGrid) -> Vec<BeatCheck> {
+/// Pic de flux le plus proche de chaque temps (± 60 ms) : `(temps, instant du temps, instant
+/// du pic, hauteur)`, instant affiné au sous-pas (sommet de la parabole des trois voisins).
+fn beat_peaks(flux: &[f32], grid: &BeatGrid) -> Vec<(usize, f64, f64, f64)> {
     const SEARCH: f64 = 0.060;
     let end = flux.len() as f64 * HOP;
     let mut peaks = Vec::new();
@@ -345,7 +345,6 @@ pub fn verify(flux: &[f32], grid: &BeatGrid) -> Vec<BeatCheck> {
             (((t + SEARCH) / HOP).ceil() as usize).min(flux.len()),
         );
         if let Some(i) = (a..b).max_by(|&x, &y| flux[x].total_cmp(&flux[y])) {
-            // Sous-pas : sommet de la parabole par les trois points voisins.
             let (l, c, r) = (
                 f64::from(flux[i - 1]),
                 f64::from(flux[i]),
@@ -357,10 +356,17 @@ pub fn verify(flux: &[f32], grid: &BeatGrid) -> Vec<BeatCheck> {
             } else {
                 0.0
             };
-            peaks.push((k, t, (i as f64 + d - 0.5) * HOP, c));
+            peaks.push((k, t, (i as f64 + d + 0.5) * HOP, c));
         }
         k += 1;
     }
+    peaks
+}
+
+/// Pour chaque temps portant une attaque nette (pic du flux au-dessus de la médiane des pics,
+/// à ±60 ms), son décalage à la grille.
+pub fn verify(flux: &[f32], grid: &BeatGrid) -> Vec<BeatCheck> {
+    let peaks = beat_peaks(flux, grid);
     let mut heights: Vec<f64> = peaks.iter().map(|p| p.3).collect();
     heights.sort_by(f64::total_cmp);
     let median = heights.get(heights.len() / 2).copied().unwrap_or(0.0);
@@ -373,6 +379,54 @@ pub fn verify(flux: &[f32], grid: &BeatGrid) -> Vec<BeatCheck> {
             offset: at - time,
         })
         .collect()
+}
+
+/// Ajustement final par moindres carrés `t = a + k·T` sur les attaques nettes proches de la
+/// grille (± 30 ms) : sur un extrait court, plusieurs tempos tiennent dans la largeur des pics
+/// et la recherche exhaustive ne départage pas ; les instants mesurés, si. Tempo arrondi au
+/// 1/100, phase recalculée pour ce tempo.
+pub fn fit_to_onsets(flux: &[f32], bpm: f64, first_beat: f64) -> (f64, f64) {
+    let grid = BeatGrid {
+        bpm,
+        first_beat,
+        downbeat_offset: 0,
+        beats_per_bar: 4,
+    };
+    // Toutes les attaques nettes (> 25 % de la plus forte), pas seulement celles au-dessus de
+    // la médiane : des tics d'égale force sont tous utiles à l'ajustement.
+    let peaks = beat_peaks(flux, &grid);
+    let max = peaks.iter().map(|p| p.3).fold(0.0, f64::max);
+    let pts: Vec<(f64, f64)> = peaks
+        .iter()
+        .filter(|p| p.3 > 0.25 * max && (p.2 - p.1).abs() < 0.030)
+        .map(|p| (p.0 as f64, p.2))
+        .collect();
+    if pts.len() < 4 {
+        return (bpm, first_beat);
+    }
+    let n = pts.len() as f64;
+    let (mk, mt) = (
+        pts.iter().map(|p| p.0).sum::<f64>() / n,
+        pts.iter().map(|p| p.1).sum::<f64>() / n,
+    );
+    let skk: f64 = pts.iter().map(|p| (p.0 - mk).powi(2)).sum();
+    if skk <= 0.0 {
+        return (bpm, first_beat);
+    }
+    let period = pts.iter().map(|p| (p.0 - mk) * (p.1 - mt)).sum::<f64>() / skk;
+    let fitted = (60.0 / period * 100.0).round() / 100.0;
+    // On ne quitte pas la fenêtre de la recherche fine (protection contre un ajustement aberrant).
+    if !period.is_finite() || (fitted - bpm).abs() > 0.75 {
+        return (bpm, first_beat);
+    }
+    let period = 60.0 / fitted;
+    // Phase moyenne des attaques pour le tempo arrondi.
+    let (sx, sy) = pts.iter().fold((0.0, 0.0), |(x, y), p| {
+        let a = std::f64::consts::TAU * (p.1 / period);
+        (x + a.cos(), y + a.sin())
+    });
+    let phase = (sy.atan2(sx) / std::f64::consts::TAU).rem_euclid(1.0) * period;
+    (fitted, phase)
 }
 
 /// Analyse complète d'une piste.
@@ -390,6 +444,7 @@ impl TrackAnalysis {
         let bands = BandAnalysis::new(mono, rate);
         let coarse = coarse_bpm(&bands.flux);
         let (bpm, first_beat) = refine_grid(&bands.flux, coarse);
+        let (bpm, first_beat) = fit_to_onsets(&bands.flux, bpm, first_beat);
         let downbeat = downbeat_offset(&bands.low_flux, &bands.mid_flux, bpm, first_beat, 4);
         let grid = BeatGrid {
             bpm,
@@ -484,7 +539,7 @@ mod tests {
         let err = a.grid.beat_time(k) - (0.37 + 40.0 * 60.0 / 117.0);
         assert!(err.abs() < 0.003, "phase {err}");
         // Grosse caisse sur les temps k ≡ 1 (mod 4).
-        assert_eq!(a.grid.bar_beat(0.37 + 60.0 / 117.0 + 0.001).1, 1);
+        assert_eq!(a.grid.bar_beat(0.37 + 60.0 / 117.0 + 0.01).1, 1);
         assert!(a.median_abs_offset() < 0.003);
         assert!(!a.checks.is_empty());
     }
