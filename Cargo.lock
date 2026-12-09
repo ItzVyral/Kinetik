@@ -14,6 +14,9 @@ dependencies = [
 [[package]]
 name = "kinetik-anim"
 version = "0.1.0"
+dependencies = [
+ "kinetik-core",
+]
 
 [[package]]
 name = "kinetik-audio"
