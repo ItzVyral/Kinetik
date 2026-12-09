@@ -1,0 +1,211 @@
+//! Construction de la scène Vello d'une composition à l'instant `t` : fonction **pure** du projet
+//! et du temps (aucun état de lecture), cf. `CLAUDE.md` (déterminisme).
+//!
+//! Espace de composition : les couleurs du modèle sont linéaires ; elles sont converties en sRGB à
+//! l'entrée de Vello, qui fusionne en sRGB — le comportement par défaut d'After Effects (« blend
+//! colors using 1.0 gamma » désactivé) et des navigateurs, donc de la vidéo de référence. Une
+//! option de fusion linéaire viendra avec les effets (phase 8).
+
+use kinetik_anim::{evaluate_transform, world_matrices};
+use kinetik_core::{BlendMode, Color, Composition, FillRule, Gradient, Layer, LayerKind, Project};
+use kinetik_shapes::{Brush, DrawOp, PaintStyle, affine_from_mat4, evaluate_shape};
+use vello::Scene;
+use vello::kurbo::{Affine, Rect};
+use vello::peniko::{self, BlendMode as PenikoBlend, Compose, Fill, Mix};
+
+/// Profondeur maximale d'imbrication de précompositions (protège des cycles).
+pub const MAX_PRECOMP_DEPTH: u32 = 16;
+
+/// Couleur linéaire → couleur Vello (sRGB), alpha multiplié par `opacity`.
+pub fn to_peniko(c: Color, opacity: f64) -> peniko::Color {
+    let [r, g, b, a] = c.to_srgb();
+    let a = (f64::from(a) * opacity).clamp(0.0, 1.0) as f32;
+    peniko::Color::new([r.clamp(0.0, 1.0), g.clamp(0.0, 1.0), b.clamp(0.0, 1.0), a])
+}
+
+fn gradient_stops(g: &Gradient, opacity: f64) -> Vec<(f32, peniko::Color)> {
+    g.0.iter()
+        .map(|(o, c)| (*o as f32, to_peniko(*c, opacity)))
+        .collect()
+}
+
+fn blend_mode(b: BlendMode) -> PenikoBlend {
+    let mix = match b {
+        BlendMode::Normal | BlendMode::Add => Mix::Normal,
+        BlendMode::Darken => Mix::Darken,
+        BlendMode::Multiply => Mix::Multiply,
+        BlendMode::ColorBurn => Mix::ColorBurn,
+        BlendMode::Lighten => Mix::Lighten,
+        BlendMode::Screen => Mix::Screen,
+        BlendMode::ColorDodge => Mix::ColorDodge,
+        BlendMode::Overlay => Mix::Overlay,
+        BlendMode::SoftLight => Mix::SoftLight,
+        BlendMode::HardLight => Mix::HardLight,
+        BlendMode::Difference => Mix::Difference,
+        BlendMode::Exclusion => Mix::Exclusion,
+        BlendMode::Hue => Mix::Hue,
+        BlendMode::Saturation => Mix::Saturation,
+        BlendMode::Color => Mix::Color,
+        BlendMode::Luminosity => Mix::Luminosity,
+    };
+    let compose = if b == BlendMode::Add {
+        Compose::Plus
+    } else {
+        Compose::SrcOver
+    };
+    PenikoBlend::new(mix, compose)
+}
+
+fn fill_rule(r: FillRule) -> Fill {
+    match r {
+        FillRule::NonZero => Fill::NonZero,
+        FillRule::EvenOdd => Fill::EvenOdd,
+    }
+}
+
+fn draw_op(scene: &mut Scene, layer_affine: Affine, op: &DrawOp) {
+    let transform = layer_affine * op.transform;
+    let brush: peniko::Brush = match &op.brush {
+        Brush::Solid(c) => to_peniko(*c, op.opacity).into(),
+        Brush::Linear { start, end, stops } => peniko::Gradient::new_linear(*start, *end)
+            .with_stops(gradient_stops(stops, op.opacity).as_slice())
+            .into(),
+        Brush::Radial {
+            center,
+            radius,
+            stops,
+        } => peniko::Gradient::new_radial(*center, *radius as f32)
+            .with_stops(gradient_stops(stops, op.opacity).as_slice())
+            .into(),
+    };
+    match &op.style {
+        PaintStyle::Fill(rule) => scene.fill(fill_rule(*rule), transform, &brush, None, &op.path),
+        PaintStyle::Stroke(stroke) => scene.stroke(stroke, transform, &brush, None, &op.path),
+    }
+}
+
+fn comp_rect(comp: &Composition) -> Rect {
+    Rect::new(0.0, 0.0, f64::from(comp.size.0), f64::from(comp.size.1))
+}
+
+fn layer_is_drawn(layer: &Layer, comp: &Composition, t: f64, any_solo: bool) -> bool {
+    layer.switches.visible
+        && (!any_solo || layer.switches.solo)
+        && layer.is_active(t, comp.tempo.as_ref(), comp.duration)
+        && matches!(
+            layer.kind,
+            LayerKind::Solid(_) | LayerKind::Shape(_) | LayerKind::Comp(_)
+        )
+}
+
+fn build_comp(
+    project: &Project,
+    comp: &Composition,
+    t: f64,
+    scene: &mut Scene,
+    base: Affine,
+    depth: u32,
+) {
+    let tempo = comp.tempo.as_ref();
+    let world = world_matrices(comp, t);
+    let any_solo = comp.layers.iter().any(|l| l.switches.solo);
+    let bounds = comp_rect(comp);
+
+    // layers[0] est au-dessus : on dessine du dernier au premier.
+    for (layer, matrix) in comp.layers.iter().zip(&world).rev() {
+        if !layer_is_drawn(layer, comp, t, any_solo) {
+            continue;
+        }
+        let local_t = layer.local_time(t, tempo);
+        let opacity =
+            (evaluate_transform(&layer.transform, local_t, tempo).opacity / 100.0).clamp(0.0, 1.0);
+        if opacity <= 0.0 {
+            continue;
+        }
+        let affine = base * affine_from_mat4(*matrix);
+        let isolated = opacity < 1.0 || layer.blend != BlendMode::Normal;
+        if isolated {
+            scene.push_layer(
+                Fill::NonZero,
+                blend_mode(layer.blend),
+                opacity as f32,
+                base,
+                &bounds,
+            );
+        }
+        match &layer.kind {
+            LayerKind::Solid(solid) => {
+                let (w, h) = solid.size.unwrap_or(comp.size);
+                let rect = Rect::from_origin_size((0.0, 0.0), (f64::from(w), f64::from(h)));
+                scene.fill(
+                    Fill::NonZero,
+                    affine,
+                    to_peniko(solid.color, 1.0),
+                    None,
+                    &rect,
+                );
+            }
+            LayerKind::Shape(shape) => {
+                for op in evaluate_shape(shape, local_t, tempo) {
+                    draw_op(scene, affine, &op);
+                }
+            }
+            LayerKind::Comp(id) => {
+                if let Some(inner) = project.comps.get(id).filter(|_| depth < MAX_PRECOMP_DEPTH) {
+                    // Une précomposition est découpée à ses propres dimensions, comme dans AE.
+                    scene.push_clip_layer(Fill::NonZero, affine, &comp_rect(inner));
+                    build_comp(project, inner, local_t, scene, affine, depth + 1);
+                    scene.pop_layer();
+                }
+            }
+            _ => {}
+        }
+        if isolated {
+            scene.pop_layer();
+        }
+    }
+}
+
+/// Scène Vello de `comp` à l'instant `t` (temps de comp, s), fond de comp compris.
+pub fn build_scene(project: &Project, comp: &Composition, t: f64) -> Scene {
+    let mut scene = Scene::new();
+    scene.fill(
+        Fill::NonZero,
+        Affine::IDENTITY,
+        to_peniko(comp.bg, 1.0),
+        None,
+        &comp_rect(comp),
+    );
+    build_comp(project, comp, t, &mut scene, Affine::IDENTITY, 0);
+    scene
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn colors_are_converted_to_srgb() {
+        let c = to_peniko(Color::from_hex("#FF7300").unwrap(), 0.5);
+        let [r, g, b, a] = c.components;
+        assert!((r - 1.0).abs() < 1e-6 && (g - 115.0 / 255.0).abs() < 1e-4 && b == 0.0);
+        assert!((a - 0.5).abs() < 1e-6);
+        assert_eq!(
+            to_peniko(Color::linear(2.0, -1.0, 0.5, 1.0), 3.0).components[3],
+            1.0
+        );
+    }
+
+    #[test]
+    fn blend_mode_mapping() {
+        assert_eq!(
+            blend_mode(BlendMode::Normal),
+            PenikoBlend::new(Mix::Normal, Compose::SrcOver)
+        );
+        assert_eq!(
+            blend_mode(BlendMode::Add),
+            PenikoBlend::new(Mix::Normal, Compose::Plus)
+        );
+        assert_eq!(blend_mode(BlendMode::Multiply).mix, Mix::Multiply);
+    }
+}
