@@ -7,6 +7,7 @@ pub mod color;
 pub mod composition;
 pub mod ease;
 pub mod format;
+pub mod gradient;
 pub mod layer;
 pub mod path;
 pub mod path_svg;
@@ -21,6 +22,7 @@ pub use composition::{CompAudio, Composition, Marker, MotionBlur};
 pub use ease::{Ease, EasingFn, SpringParams};
 pub use format::{FormatError, from_ron_str, to_ron_string};
 pub use glam::{DMat4, DVec2, DVec3};
+pub use gradient::Gradient;
 pub use layer::{
     BlendMode, Layer, LayerId, LayerKind, ShapeGroup, ShapeItem, ShapeLayer, SolidLayer, Switches,
     TextLayer,
