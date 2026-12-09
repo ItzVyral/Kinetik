@@ -15,6 +15,9 @@ authors = ["Kinetik contributors"]
 kinetik-core = { path = "crates/kinetik-core" }
 kinetik-anim = { path = "crates/kinetik-anim" }
 kinetik-shapes = { path = "crates/kinetik-shapes" }
+kinetik-render = { path = "crates/kinetik-render" }
+kinetik-io = { path = "crates/kinetik-io" }
+kinetik-export = { path = "crates/kinetik-export" }
 
 # Externes
 glam = { version = "0.34", features = ["serde"] }
@@ -22,6 +25,10 @@ glam = { version = "0.34", features = ["serde"] }
 kurbo = "0.13"
 serde = { version = "1", features = ["derive"] }
 ron = "0.12"
+vello = "0.12"
+pollster = "1"
+png = "0.18"
+clap = { version = "4", features = ["derive"] }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
