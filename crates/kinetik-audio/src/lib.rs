@@ -2,8 +2,10 @@
 
 pub mod bands;
 pub mod decode;
+pub mod tempo;
 pub mod waveform;
 
 pub use bands::{BandAnalysis, HOP};
 pub use decode::{AudioClip, AudioError, decode_file};
+pub use tempo::{BeatCheck, BeatGrid, DRIFT_WARNING, Section, TrackAnalysis};
 pub use waveform::Waveform;
