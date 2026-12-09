@@ -5,6 +5,8 @@
 pub mod bezier;
 pub mod easing;
 pub mod eval;
+pub mod presets;
+pub mod selector;
 pub mod spring;
 pub mod text;
 pub mod transform;
@@ -12,7 +14,9 @@ pub mod transform;
 pub use bezier::{CubicBezier, Handle, ae_segment_curve};
 pub use easing::ease;
 pub use eval::{keys_value_at, segment_progress, value_at};
+pub use selector::{Rng, ease_high_low, range_influence, selectors_influence, shape_value};
 pub use text::{
-    Block, CharInfo, CharState, Cursor, Reveal, TextEffects, TextFrame, evaluate_text, offset_char,
+    Block, CharInfo, CharState, Cursor, Reveal, TextEffects, TextFrame, apply_animator,
+    evaluate_text, offset_char,
 };
 pub use transform::{EvaluatedTransform, evaluate_transform, layer_matrix, world_matrices};

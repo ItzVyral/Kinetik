@@ -1,8 +1,10 @@
 //! État animé des caractères d'un calque texte : ce que produisent les text animators et les
 //! presets, et ce que consomme le rendu (`02-texte-et-animators.md` §2).
 
+use crate::selector::selectors_influence;
+use crate::value_at;
 use glam::{DMat3, DVec2};
-use kinetik_core::{Color, Tempo, TextLayer, WipeDirection};
+use kinetik_core::{Animatable, Animator, Color, Tempo, TextAnimator, TextLayer, WipeDirection};
 
 /// Description d'un caractère utile aux sélecteurs (sans dépendance à la mise en page).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -187,7 +189,79 @@ pub fn offset_char(c: char, offset: i32) -> char {
     }
 }
 
-/// État animé d'un calque texte à son temps local `t` : animators puis presets, dans l'ordre.
+/// Applique un Text Animator AE : chaque propriété est un décalage pondéré par l'influence ;
+/// Scale et Opacity interpolent vers leur cible (multipliées d'un animator à l'autre), les
+/// couleurs aussi (`02-texte-et-animators.md` §2).
+pub fn apply_animator(
+    frame: &mut TextFrame,
+    anim: &Animator,
+    chars: &[CharInfo],
+    t: f64,
+    tempo: Option<&Tempo>,
+    base_fill: Option<Color>,
+    base_stroke: Option<Color>,
+) {
+    let infl = selectors_influence(&anim.selectors, chars, t, tempo);
+    let v2 = |p: &Option<kinetik_core::Property<DVec2>>| p.as_ref().map(|p| value_at(p, t, tempo));
+    let v1 = |p: &Option<kinetik_core::Property<f64>>| p.as_ref().map(|p| value_at(p, t, tempo));
+    let vc = |p: &Option<kinetik_core::Property<Color>>| p.as_ref().map(|p| value_at(p, t, tempo));
+    let (anchor, position, scale) = (v2(&anim.anchor), v2(&anim.position), v2(&anim.scale));
+    let (skew, skew_axis, rotation) = (v1(&anim.skew), v1(&anim.skew_axis), v1(&anim.rotation));
+    let (opacity, stroke_width, tracking) = (
+        v1(&anim.opacity),
+        v1(&anim.stroke_width),
+        v1(&anim.tracking),
+    );
+    let (char_offset, blur) = (v1(&anim.char_offset), v1(&anim.blur));
+    let (fill, stroke) = (vc(&anim.fill_color), vc(&anim.stroke_color));
+    for (st, &k) in frame.chars.iter_mut().zip(&infl) {
+        if k == 0.0 {
+            continue;
+        }
+        if let Some(a) = anchor {
+            st.anchor += a * k;
+        }
+        if let Some(p) = position {
+            st.offset += p * k;
+        }
+        if let Some(s) = scale {
+            st.scale *= DVec2::ONE + (s / 100.0 - DVec2::ONE) * k;
+        }
+        if let Some(v) = skew {
+            st.skew += v * k;
+        }
+        if let Some(v) = skew_axis {
+            st.skew_axis += v * k;
+        }
+        if let Some(v) = rotation {
+            st.rotation += v * k;
+        }
+        if let Some(v) = opacity {
+            st.opacity = (st.opacity * (1.0 + (v / 100.0 - 1.0) * k)).clamp(0.0, 1.0);
+        }
+        if let Some(v) = stroke_width {
+            st.stroke_width += v * k;
+        }
+        if let Some(v) = tracking {
+            st.tracking += v * k;
+        }
+        if let Some(v) = char_offset {
+            st.char_offset += (v * k).round() as i32;
+        }
+        if let Some(v) = blur {
+            st.blur = (st.blur + v * k).max(0.0);
+        }
+        let k01 = k.clamp(0.0, 1.0);
+        if let (Some(target), Some(from)) = (fill, st.fill.or(base_fill)) {
+            st.fill = Some(Color::lerp(&from, &target, k01));
+        }
+        if let (Some(target), Some(from)) = (stroke, st.stroke.or(base_stroke)) {
+            st.stroke = Some(Color::lerp(&from, &target, k01));
+        }
+    }
+}
+
+/// État animé d'un calque texte à son temps local `t` : animators et presets, dans l'ordre.
 /// `base_fill`/`base_stroke` : couleurs du calque, point de départ des animators de couleur.
 pub fn evaluate_text(
     layer: &TextLayer,
@@ -197,8 +271,18 @@ pub fn evaluate_text(
     base_fill: Option<Color>,
     base_stroke: Option<Color>,
 ) -> TextFrame {
-    let _ = (layer, t, tempo, base_fill, base_stroke);
-    TextFrame::rest(chars.len())
+    let mut frame = TextFrame::rest(chars.len());
+    for a in &layer.animators {
+        match a {
+            TextAnimator::Animator(anim) => {
+                apply_animator(&mut frame, anim, chars, t, tempo, base_fill, base_stroke);
+            }
+            TextAnimator::Preset(p) => {
+                crate::presets::apply_preset(&mut frame, p, layer, chars, t, tempo);
+            }
+        }
+    }
+    frame
 }
 
 #[cfg(test)]
@@ -220,6 +304,62 @@ mod tests {
         assert_eq!(offset_char(' ', 5), ' ');
         // Jamais de point de code invalide (substituts UTF-16).
         assert_eq!(offset_char('\u{D7FF}', 1), '\u{D7FF}');
+    }
+
+    fn animator_layer(anim: Animator) -> TextLayer {
+        let mut l = TextLayer::new("abcd", "Inter", 100.0);
+        l.animators.push(TextAnimator::Animator(anim));
+        l
+    }
+
+    /// Exemple §3 « reveal lettre par lettre » : Opacity 0 %, Position Y +50, Ramp Up.
+    #[test]
+    fn animator_offsets_weighted_by_influence() {
+        use kinetik_core::{Property, RangeSelector, Selector, SelectorShape};
+        let anim = Animator {
+            selectors: vec![Selector::Range(RangeSelector {
+                shape: SelectorShape::RampUp,
+                ..Default::default()
+            })],
+            position: Some(Property::Static(DVec2::new(0.0, 50.0))),
+            opacity: Some(Property::Static(0.0)),
+            scale: Some(Property::Static(DVec2::splat(0.0))),
+            rotation: Some(Property::Static(90.0)),
+            tracking: Some(Property::Static(100.0)),
+            char_offset: Some(Property::Static(4.0)),
+            blur: Some(Property::Static(10.0)),
+            fill_color: Some(Property::Static(Color::WHITE)),
+            ..Default::default()
+        };
+        let layer = animator_layer(anim);
+        let f = evaluate_text(
+            &layer,
+            &[CharInfo::default(); 4],
+            0.0,
+            None,
+            Some(Color::BLACK),
+            None,
+        );
+        // Influences 1/8, 3/8, 5/8, 7/8.
+        let c = &f.chars[1];
+        assert!((c.offset.y - 18.75).abs() < 1e-12);
+        assert!((c.opacity - 0.625).abs() < 1e-12);
+        assert!((c.scale.x - 0.625).abs() < 1e-12);
+        assert!((c.rotation - 33.75).abs() < 1e-12);
+        assert!((c.tracking - 37.5).abs() < 1e-12);
+        assert_eq!(c.char_offset, 2);
+        assert!((c.blur - 3.75).abs() < 1e-12);
+        let fill = c.fill.unwrap_or(Color::BLACK);
+        assert!((f64::from(fill.r) - 0.375).abs() < 1e-6);
+        // Deux animators d'opacité 50 % sur tout le texte se multiplient (AE).
+        let half = Animator {
+            opacity: Some(Property::Static(50.0)),
+            ..Default::default()
+        };
+        let mut layer = animator_layer(half.clone());
+        layer.animators.push(TextAnimator::Animator(half));
+        let f = evaluate_text(&layer, &[CharInfo::default(); 4], 0.0, None, None, None);
+        assert!(f.chars.iter().all(|c| (c.opacity - 0.25).abs() < 1e-12));
     }
 
     #[test]
