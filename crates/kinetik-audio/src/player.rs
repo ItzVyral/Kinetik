@@ -249,7 +249,10 @@ impl AudioPlayer {
         s.anchor_ns
             .store(s.epoch.elapsed().as_nanos() as u64, Ordering::Release);
         s.latency_ns.store(0, Ordering::Release);
-        s.last_time.store((f as f64 / f64::from(self.rate)).to_bits(), Ordering::Release);
+        s.last_time.store(
+            (f as f64 / f64::from(self.rate)).to_bits(),
+            Ordering::Release,
+        );
     }
 
     /// Horloge maîtresse : temps (s) actuellement entendu.
@@ -283,7 +286,7 @@ fn build<T: SizedSample + FromSample<f32>>(
     let channels = usize::from(config.channels);
     device
         .build_output_stream(
-            config.clone(),
+            *config,
             move |out: &mut [T], info: &cpal::OutputCallbackInfo| {
                 let ts = info.timestamp();
                 if !s.playing.load(Ordering::Acquire) {
@@ -340,9 +343,10 @@ mod tests {
             // Loin des bords : amplitude 1 et sinusoïde à 1 kHz exacte.
             let r = f64::from(to);
             let mut err: f64 = 0.0;
-            for i in 2000..out.frames() - 2000 {
+            let n = out.frames();
+            for (i, &v) in out.channels[0].iter().enumerate().take(n - 2000).skip(2000) {
                 let want = (std::f64::consts::TAU * 1000.0 * i as f64 / r).sin();
-                err = err.max((f64::from(out.channels[0][i]) - want).abs());
+                err = err.max((f64::from(v) - want).abs());
             }
             assert!(err < 2e-3, "{from} → {to} : erreur {err}");
         }
