@@ -459,6 +459,9 @@ version = "0.1.0"
 [[package]]
 name = "kinetik-io"
 version = "0.1.0"
+dependencies = [
+ "kinetik-core",
+]
 
 [[package]]
 name = "kinetik-render"
