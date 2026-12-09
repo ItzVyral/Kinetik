@@ -4,10 +4,12 @@
 
 pub mod animatable;
 pub mod color;
+pub mod ease;
 pub mod path;
 
 pub use animatable::Animatable;
 pub use color::Color;
+pub use ease::{Ease, EasingFn, SpringParams};
 pub use glam::{DMat4, DVec2, DVec3};
 pub use path::{Path, Vertex};
 
