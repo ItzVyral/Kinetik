@@ -42,11 +42,11 @@ Docs : `02-texte-et-animators.md`
 
 ## Phase 4 — Audio et synchro musicale
 Docs : `docs/engine/audio-sync.md` (**lire les « leçons apprises »**)
-- [ ] `kinetik-audio` : décodage symphonia, lecture cpal synchronisée avec une horloge audio maîtresse, forme d'onde multirésolution.
-- [ ] Détection BPM grossier + fin (pas de 0,01) + phase + downbeat + carte de structure par mesure.
-- [ ] Validation sur `~/Téléchargements/NIGHT DANCER.mp3` : attendu **117,0 BPM**, un temps à **74,040 s** (refrain = mesure 36), changement de section à **92,5 s**. Écart < 10 ms sur toute la piste.
-- [ ] Export avec audio coupé, fondu, compensation du délai de l'encodeur AAC.
-- [ ] Outil « Sync report » (histogramme de phase du mouvement, cf. `audio-sync.md` §4) dans la CLI.
+- [x] `kinetik-audio` : décodage symphonia, lecture cpal synchronisée avec une horloge audio maîtresse, forme d'onde multirésolution.
+- [x] Détection BPM grossier + fin (pas de 0,01) + phase + downbeat + carte de structure par mesure.
+- [x] Validation sur `~/Téléchargements/NIGHT DANCER.mp3` : attendu **117,0 BPM**, un temps à **74,040 s** (refrain = mesure 36), changement de section à **92,5 s**. Écart < 10 ms sur toute la piste.
+- [x] Export avec audio coupé, fondu, compensation du délai de l'encodeur AAC.
+- [x] Outil « Sync report » (histogramme de phase du mouvement, cf. `audio-sync.md` §4) dans la CLI.
 **Acceptation :** les valeurs attendues ci-dessus sont retrouvées automatiquement, et le sync report d'un export de test montre un pic dominant en phase 0.
 
 ## Phase 5 — Application : viewer, timeline, propriétés
@@ -136,3 +136,12 @@ _(à compléter pendant l'exécution : date, décision, raison)_
 - **2026-12-09 — Presets.** Procéduraux, formules exactes de la référence (`rise`, `pop`, `slideIn`, `glitch`, `typeOn`, 今夜, ずっと, 揺れて), calculés en beats ; `rng(seed)` reproduit bit à bit. Typewriter, Decode, Wave et Kinetic hit (absents de la référence) suivent le même schéma. Les presets et les animators AE s'enchaînent dans l'ordre de la liste.
 - **2026-12-09 — Flou par caractère.** Vello n'a pas de filtre de flou : gaussienne en copies décalées sommées (mode Plus) dans une couche isolée, jusqu'à 81 copies, variance exacte σ². Un vrai flou GPU séparable (rendu hors écran + compute) viendra avec les effets (phase 8) et remplacera ce noyau.
 - **2026-12-09 — Acceptation phase 3.** Les 11 presets exportés sur « NIGHT DANCER » (Bodoni Moda) et 「今夜」 (Zen Kaku Gothic New) en MP4 1280×720, 120 images chacun à ~120 img/s en release, `--strict-glyphs` sans aucun tofu, polices système actives ; image 27 du Typewriter décodée : SSIM 0,9999 face au golden. 231 tests verts (dont 26 golden), clippy propre.
+- **2026-12-10 — Lecture audio.** Décodage symphonia 0.6 (MP3, AAC/MP4, FLAC, WAV, Ogg Vorbis), gapless activé ; la liste d'éditions MP4 (`elst`), lue mais non appliquée par symphonia, est appliquée par Kinetik (sans elle, un M4A est décalé de ~21 ms). Lecture cpal avec rééchantillonnage hors ligne (sinc fenêtrée Blackman, 32 points) vers la cadence du périphérique ; le callback ne fait que des lectures atomiques.
+- **2026-12-10 — Horloge maîtresse.** Le temps de lecture vient de l'audio : image écrite au dernier callback ÷ cadence + temps écoulé depuis ce callback − latence annoncée par cpal, borné aux images écrites et monotone entre deux `seek`. Sur PipeWire 48 kHz, écart audio − horloge murale constant à 0,3 ms près.
+- **2026-12-10 — Analyse.** Enveloppes RMS 10 ms / pas 5 ms par bande (grave < 120 Hz, médium 1,5–5 kHz, large), flux log daté au **bord avant** de la fenêtre (une attaque franche y est vue d'abord). Tempo grossier par autocorrélation pondérée des multiples, fin par recherche exhaustive (pas 0,01 BPM × 5 ms de phase), puis moindres carrés sur les attaques nettes (départage les tempos voisins sur les extraits courts).
+- **2026-12-10 — Premier temps fort.** Règle du contretemps : la caisse claire (flux médium) marque les temps 2 et 4, la grosse caisse (flux grave) départage dans l'autre paire ; repli sur le maximum du grave. Sans elle, NIGHT DANCER était décalé d'un temps.
+- **2026-12-10 — Structure.** Énergie log par mesure et par bande, normalisée par l'écart-type de chaque bande ; nouveauté = écart moyen entre les 4 mesures avant et après ; pics par proéminence (> 0,75 écart-type au-dessus du plus haut des deux minima à ±4 mesures).
+- **2026-12-10 — Mesures numérotées à partir de 1** (AE, DAW). La « mesure 36 » de la référence (comptée depuis 0) est notre mesure 37.
+- **2026-12-10 — Export avec audio.** `-ss` avant `-i` (exact à l'échantillon pour l'audio), `adelay` si l'audio commence après la vidéo, `apad` + `atrim` à la durée exacte, `afade`, AAC 320 kb/s 48 kHz ; l'amorçage AAC est porté par la liste d'éditions MP4. Clic retrouvé à < 1 ms après aller-retour.
+- **2026-12-10 — Sync report.** `kinetik-cli sync-report` : énergie de mouvement (écart absolu moyen de luminance, images réduites à 192×108), histogramme des hausses par phase sur 8 cases centrées. Tempo lu dans le projet ou donné par `--bpm`/`--first-beat`.
+- **2026-12-10 — Acceptation phase 4.** NIGHT DANCER analysé en 0,6 s : 117,00 BPM, mesure 37 (refrain) à 74,037 s (3 ms de 74,040), section à 92,498 s, écart médian des attaques à la grille 1,6 ms. Export du refrain (Kinetic hit + Pop) avec audio : pic dominant en phase 0 (92 %). Test de bout en bout (`crates/kinetik-cli/tests/sync.rs`) : pic en phase 0 et audio exporté sur la grille à 5 ms près. 251 tests verts, clippy propre.
