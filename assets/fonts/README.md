@@ -12,8 +12,11 @@ récupérées le 2026-12-09.
 | `BodoniModa/` | Bodoni Moda | variable `opsz,wght`, romain + italique | Serif élégant latin, chiffres « #01. » |
 | `Inter/` | Inter | variable `opsz,wght`, romain + italique | Micro-légendes |
 | `ArchivoBlack/` | Archivo Black | Regular | Display gras latin |
+| `NotoSansMono/` | Noto Sans Mono | Regular | Repli des symboles (blocs ▚▞▒░, formes ◢◆●) : glyphes du preset Glitch |
 
 Notes :
+- Noto Sans Mono vient du paquet Arch `noto-fonts` 1:2026.12.01 (amont : notofonts/latin-greek-cyrillic,
+  v2.014), licence OFL 1.1 sans nom réservé.
 - Les fontes variables ont été renommées (`Inter[opsz,wght].ttf` → `Inter-VF.ttf`) pour éviter
   les crochets et virgules dans les chemins.
 - Seules les graisses utilisées par la référence et les templates sont incluses, pour limiter la

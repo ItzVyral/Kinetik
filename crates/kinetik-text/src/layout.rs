@@ -557,6 +557,17 @@ mod tests {
     }
 
     #[test]
+    fn symbols_fall_back_to_bundled_font() {
+        let mut db = FontDb::bundled_only().unwrap();
+        for font in ["Inter", "Bodoni Moda", "Zen Kaku Gothic New"] {
+            let l = layout_text(&mut db, &TextStyle::new("▚▞◢◣■◆▲●▒░夜光星影/#", font, 50.0));
+            assert!(l.missing.is_empty(), "{font} : {:?}", l.missing);
+            let l = layout_text(&mut db, &TextStyle::new("░", font, 50.0));
+            assert!(l.missing.is_empty(), "{font} seul : {:?}", l.missing);
+        }
+    }
+
+    #[test]
     fn missing_glyphs_are_reported() {
         let l = layout_text(&mut db(), &TextStyle::new("a\u{10FFFD}b", "Inter", 20.0));
         assert_eq!(l.missing, ['\u{10FFFD}']);

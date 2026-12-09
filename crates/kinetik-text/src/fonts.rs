@@ -99,6 +99,8 @@ impl std::error::Error for FontError {}
 /// Familles livrées utilisées comme replis pour le japonais et le latin.
 const JA_SANS: &str = "Zen Kaku Gothic New";
 const JA_SERIF: &str = "Shippori Mincho";
+/// Repli des symboles (blocs, formes géométriques : glyphes du Glitch).
+const SYMBOLS: &str = "Noto Sans Mono";
 const LATIN_SANS: &str = "Inter";
 const LATIN_SERIF: &str = "Bodoni Moda";
 
@@ -235,6 +237,23 @@ impl FontDb {
                         .collection
                         .append_fallbacks(key, ja.iter().copied());
                 }
+            }
+        }
+        // Puis symboles courants (script Zyyy), quelle que soit la langue.
+        if let Some(symbols) = self.family(SYMBOLS) {
+            // Les symboles isolés héritent du script du texte voisin (ou d'aucun) : repli sur
+            // tous les scripts que Kinetik met en page.
+            let scripts = [
+                *b"Zyyy", *b"Zzzz", *b"Zinh", *b"Latn", *b"Hira", *b"Kana", *b"Hani",
+            ];
+            for (script, lang) in scripts
+                .iter()
+                .flat_map(|s| [(*s, japanese.as_ref()), (*s, None)])
+            {
+                let key = FallbackKey::new(Script::from_bytes(script), lang);
+                self.fcx
+                    .collection
+                    .append_fallbacks(key, std::iter::once(symbols));
             }
         }
     }
