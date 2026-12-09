@@ -175,7 +175,11 @@ fn preset_glitch() {
 
 #[test]
 fn preset_typewriter() {
-    golden("preset-typewriter", "examples/presets/typewriter.kinetik", 0.9);
+    golden(
+        "preset-typewriter",
+        "examples/presets/typewriter.kinetik",
+        0.9,
+    );
 }
 
 #[test]
@@ -185,17 +189,29 @@ fn preset_decode() {
 
 #[test]
 fn preset_color_flicker() {
-    golden("preset-color-flicker", "examples/presets/color-flicker.kinetik", 0.55);
+    golden(
+        "preset-color-flicker",
+        "examples/presets/color-flicker.kinetik",
+        0.55,
+    );
 }
 
 #[test]
 fn preset_fill_wipe() {
-    golden("preset-fill-wipe", "examples/presets/fill-wipe.kinetik", 0.55);
+    golden(
+        "preset-fill-wipe",
+        "examples/presets/fill-wipe.kinetik",
+        0.55,
+    );
 }
 
 #[test]
 fn preset_block_reveal() {
-    golden("preset-block-reveal", "examples/presets/block-reveal.kinetik", 0.77);
+    golden(
+        "preset-block-reveal",
+        "examples/presets/block-reveal.kinetik",
+        0.77,
+    );
 }
 
 #[test]
@@ -205,5 +221,9 @@ fn preset_wave() {
 
 #[test]
 fn preset_kinetic_hit() {
-    golden("preset-kinetic-hit", "examples/presets/kinetic-hit.kinetik", 0.82);
+    golden(
+        "preset-kinetic-hit",
+        "examples/presets/kinetic-hit.kinetik",
+        0.82,
+    );
 }

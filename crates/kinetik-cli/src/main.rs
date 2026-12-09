@@ -52,6 +52,14 @@ enum Cmd {
     },
     /// Affiche les compositions d'un projet.
     Info { project: PathBuf },
+    /// Analyse une piste audio : tempo, phase, premier temps fort, sections, écarts à la grille.
+    Analyze {
+        /// Fichier audio (MP3, AAC, FLAC, WAV, Ogg).
+        audio: PathBuf,
+        /// Affiche l'écart de chaque temps à l'attaque la plus proche.
+        #[arg(long)]
+        beats: bool,
+    },
 }
 
 type Result<T> = std::result::Result<T, String>;
@@ -192,6 +200,57 @@ fn info(project_path: &Path) -> Result<()> {
     Ok(())
 }
 
+fn analyze(path: &Path, beats: bool) -> Result<()> {
+    let start = Instant::now();
+    let clip = kinetik_audio::decode_file(path).map_err(|e| e.to_string())?;
+    let a = kinetik_audio::TrackAnalysis::new(&clip.mono(), clip.sample_rate);
+    let g = &a.grid;
+    println!(
+        "{} : {:.3} s, {} Hz, {} canal(aux)",
+        path.display(),
+        a.duration,
+        clip.sample_rate,
+        clip.channels.len()
+    );
+    println!("tempo : {:.2} BPM (grossier {:.1})", g.bpm, a.coarse_bpm);
+    println!(
+        "premier temps : {:.3} s ; premier temps fort : {:.3} s (mesure 1)",
+        g.first_beat,
+        g.bar_time(1)
+    );
+    println!("sections :");
+    for s in &a.sections {
+        println!(
+            "  mesure {:>3} à {:>8.3} s  énergie {:+.2}",
+            s.bar, s.time, s.energy
+        );
+    }
+    let drift = a
+        .checks
+        .iter()
+        .filter(|c| c.offset.abs() > kinetik_audio::DRIFT_WARNING)
+        .count();
+    println!(
+        "grille : {} temps vérifiés, écart médian {:.1} ms, {} au-delà de {:.0} ms",
+        a.checks.len(),
+        a.median_abs_offset() * 1000.0,
+        drift,
+        kinetik_audio::DRIFT_WARNING * 1000.0
+    );
+    if beats {
+        for c in &a.checks {
+            let (bar, beat) = g.bar_beat(c.time + 1e-6);
+            println!(
+                "  {bar:>3}.{beat} {:>8.3} s  {:+6.1} ms",
+                c.time,
+                c.offset * 1000.0
+            );
+        }
+    }
+    eprintln!("analyse en {:.1} s", start.elapsed().as_secs_f64());
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let result = match &cli.command {
@@ -215,6 +274,7 @@ fn main() -> ExitCode {
             },
         ),
         Cmd::Info { project } => info(project),
+        Cmd::Analyze { audio, beats } => analyze(audio, *beats),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

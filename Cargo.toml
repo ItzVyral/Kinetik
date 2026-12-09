@@ -17,6 +17,7 @@ kinetik-anim = { path = "crates/kinetik-anim" }
 kinetik-shapes = { path = "crates/kinetik-shapes" }
 kinetik-render = { path = "crates/kinetik-render" }
 kinetik-text = { path = "crates/kinetik-text" }
+kinetik-audio = { path = "crates/kinetik-audio" }
 kinetik-io = { path = "crates/kinetik-io" }
 kinetik-export = { path = "crates/kinetik-export" }
 
