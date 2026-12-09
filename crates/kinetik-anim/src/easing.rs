@@ -8,7 +8,7 @@ use kinetik_core::EasingFn;
 const C1: f64 = 1.701_58;
 const C1_STRONG: f64 = 2.4;
 
-fn out_back(u: f64, c1: f64) -> f64 {
+pub fn out_back(u: f64, c1: f64) -> f64 {
     let c3 = c1 + 1.0;
     1.0 + c3 * (u - 1.0).powi(3) + c1 * (u - 1.0).powi(2)
 }
