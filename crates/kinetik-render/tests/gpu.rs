@@ -1,6 +1,8 @@
 //! Tests sur le vrai GPU (Vulkan). Ils échouent si aucun GPU n'est disponible : Kinetik cible
 //! une machine Arch avec un pilote Vulkan (cf. CLAUDE.md).
 
+#![allow(clippy::unwrap_used, reason = "tests : unwrap autorisé (CLAUDE.md)")]
+
 use kinetik_render::GpuRenderer;
 use vello::Scene;
 use vello::kurbo::{Affine, Rect};

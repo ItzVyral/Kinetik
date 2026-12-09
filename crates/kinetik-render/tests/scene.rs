@@ -1,5 +1,7 @@
 //! Rendu de compositions sur le vrai GPU : vérifications de pixels analytiques.
 
+#![allow(clippy::unwrap_used, reason = "tests : unwrap autorisé (CLAUDE.md)")]
+
 use glam::DVec2;
 use kinetik_core::{
     BlendMode, Color, Composition, FrameRate, Layer, LayerKind, Project, ShapeGroup, ShapeItem,
