@@ -115,9 +115,32 @@ fn stroke_style(
         })
         .with_miter_limit(miter.max(1.0));
     if dashes.iter().any(|d| *d > 0.0) && dashes.iter().all(|d| *d >= 0.0) {
-        s = s.with_dashes(offset, dashes.iter().copied());
+        s = s.with_dashes(offset, dot_dashes(dashes, cap));
     }
     s
+}
+
+/// Longueur donnée aux tirets nuls pour qu'ils restent dessinés (px).
+const DOT_DASH: f64 = 1e-3;
+
+/// Motif de tirets prêt pour le traceur. Un tiret de longueur nulle avec terminaison ronde ou
+/// carrée dessine un point dans AE (technique classique des pointillés `[0, écart]`) ; kurbo et
+/// Vello les ignorent : ils reçoivent une longueur infime, prise sur l'écart suivant pour garder la
+/// période. Un motif de longueur impaire est doublé (sémantique SVG, celle d'AE).
+fn dot_dashes(dashes: &[f64], cap: LineCap) -> Vec<f64> {
+    let mut d = dashes.to_vec();
+    if d.len() % 2 == 1 {
+        d.extend_from_slice(dashes);
+    }
+    if cap != LineCap::Butt {
+        for i in (0..d.len()).step_by(2) {
+            if d[i] < DOT_DASH && d[i + 1] >= DOT_DASH {
+                d[i + 1] -= DOT_DASH - d[i];
+                d[i] = DOT_DASH;
+            }
+        }
+    }
+    d
 }
 
 fn gradient_brush(kind: GradientKind, start: Point, end: Point, stops: Gradient) -> Brush {
@@ -469,6 +492,23 @@ mod tests {
         assert_eq!(ops[0].transform, Affine::IDENTITY);
         let bb = ops[0].path.bounding_box();
         assert_eq!((bb.x0, bb.x1), (25.0, 35.0));
+    }
+
+    #[test]
+    fn zero_length_dashes_become_dots() {
+        assert_eq!(
+            dot_dashes(&[0.0, 18.0], LineCap::Round),
+            [DOT_DASH, 18.0 - DOT_DASH]
+        );
+        assert_eq!(dot_dashes(&[0.0, 18.0], LineCap::Butt), [0.0, 18.0]);
+        assert_eq!(
+            dot_dashes(&[5.0, 2.0, 0.0], LineCap::Square),
+            [5.0, 2.0, DOT_DASH, 5.0 - DOT_DASH, 2.0, 0.0]
+        );
+        let period: f64 = dot_dashes(&[0.0, 7.0, 3.0, 1.0], LineCap::Round)
+            .iter()
+            .sum();
+        assert!((period - 11.0).abs() < 1e-12);
     }
 
     #[test]
