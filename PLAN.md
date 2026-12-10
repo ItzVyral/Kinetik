@@ -216,6 +216,19 @@ Docs : `docs/engine/audio-sync.md`
 - [ ] Rendu en arrière-plan, file sur plusieurs projets, rendu distribué.
 **Acceptation :** l'edit 16:9 « her » se lit en temps réel en Demie, et se réexporte en moins de 30 s grâce au cache.
 
+## Phase 21 — Export, templates, apprentissage et fiabilité
+- [ ] ⭐ Templates d'edit d'anime : musique et clips déposés, montage dans un style choisi.
+- [ ] Préréglages par plateforme (TikTok, Reels, Shorts, YouTube, X) avec débit et loudness adaptés ; normalisation LUFS.
+- [ ] HEVC, AV1, encodeurs matériels (VA-API) ; export d'une plage ; miniature automatique.
+- [ ] Export de montage vers Premiere, Resolve et Final Cut (XML / OTIO).
+- [ ] Packs de presets partageables (transitions, textes, effets, LUT) et bibliothèque en ligne dans l'app.
+- [ ] Templates paramétrables (couleurs, textes, médias exposés, type Essential Graphics) ; Google Fonts intégrées.
+- [ ] Flathub, version web de prévisualisation, liens avec Blender, Krita, Resolve et OBS.
+- [ ] Tutoriels interactifs, projets exemples décortiqués, « explique-moi ce calque ».
+- [ ] Assistant IA intégré : « fais un edit dans le style de cette vidéo » génère le projet.
+- [ ] Sauvegarde automatique versionnée et récupération après crash ; projets collaboratifs ; rapport de projet ; migrations testées du format.
+**Acceptation :** un débutant produit un edit dans le style de la référence en suivant un template et un tutoriel intégré, sans aide extérieure.
+
 ---
 
 ## Journal des décisions
