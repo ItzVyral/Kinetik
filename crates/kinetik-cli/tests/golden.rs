@@ -216,6 +216,14 @@ fn svg_import() {
     golden("svg-import", "target/golden-diff/svg-import.kinetik", 0.0);
 }
 
+/// La référence complète (`examples/night-dancer.kinetik`), scène A à 1 s : précomps, caméra à
+/// nulls, motion blur à 4 sous-images, flous, grain. Garde-fou de bout en bout (une scène trop
+/// lourde pour Vello sort vide sans erreur).
+#[test]
+fn night_dancer() {
+    golden("night-dancer", "examples/night-dancer.kinetik", 1.0);
+}
+
 #[test]
 fn layers() {
     golden("layers", "tests/golden/layers.kinetik", 0.0);
