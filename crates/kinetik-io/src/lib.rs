@@ -3,7 +3,11 @@
 //! Le format lui-même (chaînes ↔ projet) est dans `kinetik-core::format` ; cette crate ne fait
 //! que l'accès disque.
 
-use kinetik_core::{FormatError, Project, from_ron_str, to_ron_string};
+pub mod svg;
+
+pub use svg::{SvgError, import_svg};
+
+use kinetik_core::{FormatError, Layer, LayerKind, Project, from_ron_str, to_ron_string};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -39,6 +43,18 @@ impl std::error::Error for IoError {
             IoError::Format { source, .. } => Some(source.as_ref()),
         }
     }
+}
+
+/// Calque de forme d'un fichier SVG, nommé d'après le fichier (coordonnées du SVG = repère du
+/// calque).
+pub fn svg_layer(path: impl AsRef<Path>) -> Result<Layer, Box<dyn std::error::Error>> {
+    let path = path.as_ref();
+    let data = std::fs::read(path)?;
+    let (shape, _) = import_svg(&data)?;
+    let name = path
+        .file_stem()
+        .map_or_else(|| "SVG".into(), |s| s.to_string_lossy().into_owned());
+    Ok(Layer::new(name, LayerKind::Shape(shape)))
 }
 
 /// Charge un projet `.kinetik`.

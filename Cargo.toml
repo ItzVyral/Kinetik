@@ -27,6 +27,8 @@ glam = { version = "0.34", features = ["serde"] }
 kurbo = "0.13"
 # Booléens et décalage de polygones (Merge Paths, Offset Paths).
 i_overlay = "9"
+# Import SVG (sans texte : pas de polices à charger).
+usvg = { version = "0.51", default-features = false }
 serde = { version = "1", features = ["derive"] }
 ron = "0.12"
 cpal = "0.18"
