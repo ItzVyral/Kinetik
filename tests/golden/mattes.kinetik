@@ -1,0 +1,104 @@
+(
+  version: 1,
+  comps: {
+    "main": (
+      name: "Caches de piste (alpha, alpha inversé, luma, luma inversé) et Stencil / Silhouette",
+      size: (640, 360),
+      fps: (30, 1),
+      duration: 2.0,
+      bg: "#EFEEF1",
+      layers: [
+        (
+          name: "cache : texte (masqué, sert au calque dessous)",
+          kind: Text((text: "MATTE", font: "Dela Gothic One", size: 96.0, fill: "#FFFFFF")),
+          transform: (position: (24.0, 120.0)),
+        ),
+        (
+          name: "rayures sous cache alpha du texte",
+          kind: Shape((
+            groups: [
+              (
+                items: [
+                  Rect(size: (14.0, 140.0), position: (7.0, 70.0)),
+                  Fill(color: "#FF7300"),
+                  Repeater(copies: 14.0, position: (24.0, 0.0)),
+                ],
+              ),
+              (
+                items: [
+                  Rect(size: (330.0, 140.0), position: (165.0, 70.0)),
+                  Fill(color: "#1236FF"),
+                ],
+              ),
+            ],
+          )),
+          transform: (position: (20.0, 20.0)),
+          matte: (mode: Alpha),
+        ),
+        (
+          name: "cache : cercle",
+          kind: Shape((groups: [(items: [Ellipse(size: (120.0, 120.0), position: (510.0, 90.0)), Fill(color: "#000000")])])),
+        ),
+        (
+          name: "carré sous cache alpha inversé",
+          kind: Solid((color: "#FF7300", size: (200, 140))),
+          transform: (position: (410.0, 20.0)),
+          matte: (mode: AlphaInverted),
+        ),
+        (
+          name: "cache : dégradé noir → blanc",
+          kind: Shape((groups: [(items: [Rect(size: (300.0, 120.0), position: (170.0, 250.0)), GradientFill(start: (20.0, 0.0), end: (320.0, 0.0), stops: [(0.0, "#000000"), (1.0, "#FFFFFF")])])])),
+        ),
+        (
+          name: "bleu sous cache luma",
+          kind: Solid((color: "#1236FF", size: (300, 55))),
+          transform: (position: (20.0, 190.0)),
+          matte: (mode: Luma),
+        ),
+        (
+          name: "noir sous cache luma inversé (même dégradé, désigné)",
+          kind: Solid((color: "#111113", size: (300, 55))),
+          transform: (position: (20.0, 255.0)),
+          matte: (mode: LumaInverted, layer: 7),
+        ),
+        (
+          id: 7,
+          name: "dégradé désigné (cache explicite, visible lui-même sous la barre)",
+          kind: Shape((groups: [(items: [Rect(size: (300.0, 55.0), position: (170.0, 282.5)), GradientFill(start: (20.0, 0.0), end: (320.0, 0.0), stops: [(0.0, "#000000"), (1.0, "#FFFFFF")])])])),
+        ),
+        (
+          name: "précomp : Stencil Alpha (étoile) et Silhouette Alpha (cercle)",
+          kind: Comp("stencil"),
+          transform: (position: (380.0, 180.0)),
+        ),
+      ],
+    ),
+    "stencil": (
+      name: "stencil",
+      size: (240, 170),
+      fps: (30, 1),
+      duration: 2.0,
+      bg: "#00000000",
+      layers: [
+        (
+          name: "étoile en Stencil Alpha (découpe tout dessous)",
+          kind: Shape((groups: [(items: [Polystar(points: 5.0, outer_radius: 80.0, inner_radius: 36.0, position: (120.0, 90.0)), Fill(color: "#000000")])])),
+          blend: StencilAlpha,
+        ),
+        (
+          name: "cercle en Silhouette Alpha (perce)",
+          kind: Shape((groups: [(items: [Ellipse(size: (40.0, 40.0), position: (120.0, 95.0)), Fill(color: "#000000")])])),
+          blend: SilhouetteAlpha,
+        ),
+        (
+          name: "rayures",
+          kind: Shape((groups: [(items: [Rect(size: (240.0, 12.0), position: (120.0, 6.0)), Fill(color: "#FF7300"), Repeater(copies: 9.0, position: (0.0, 20.0))])])),
+        ),
+        (
+          name: "fond bleu",
+          kind: Solid((color: "#1236FF")),
+        ),
+      ],
+    ),
+  },
+)

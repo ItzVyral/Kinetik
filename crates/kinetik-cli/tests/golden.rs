@@ -174,6 +174,13 @@ fn masks_advanced() {
     golden("masks-advanced", "tests/golden/masks-advanced.kinetik", 0.0);
 }
 
+/// Caches de piste : alpha (texte), alpha inversé, luma et luma inversé (cache désigné), et
+/// modes Stencil Alpha / Silhouette Alpha dans une précomp.
+#[test]
+fn mattes() {
+    golden("mattes", "tests/golden/mattes.kinetik", 0.0);
+}
+
 #[test]
 fn layers() {
     golden("layers", "tests/golden/layers.kinetik", 0.0);
