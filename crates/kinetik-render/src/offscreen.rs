@@ -25,6 +25,7 @@ pub(crate) struct Blur {
     horizontal: wgpu::ComputePipeline,
     vertical: wgpu::ComputePipeline,
     paint: wgpu::ComputePipeline,
+    luma: wgpu::ComputePipeline,
     slots: Vec<Slot>,
 }
 
@@ -111,6 +112,7 @@ impl Blur {
             horizontal: pipeline(device, include_str!("blur.wgsl"), "horizontal"),
             vertical: pipeline(device, include_str!("blur_v.wgsl"), "vertical"),
             paint: pipeline(device, include_str!("paint.wgsl"), "paint"),
+            luma: pipeline(device, include_str!("luma.wgsl"), "luma"),
             slots: Vec::new(),
         }
     }
@@ -232,7 +234,18 @@ impl Blur {
             let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("kinetik-offscreen"),
             });
-            if let Some(job) = &off.paint {
+            let pass = if let Some(inverted) = off.luma {
+                let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("kinetik-luma-params"),
+                    size: 16,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                let mut b = [0u8; 16];
+                b[0..4].copy_from_slice(&u32::from(inverted).to_le_bytes());
+                queue.write_buffer(&buffer, 0, &b);
+                Some((&self.luma, buffer))
+            } else if let Some(job) = &off.paint {
                 let bytes = paint_params(job);
                 let buffer = device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some("kinetik-paint-params"),
@@ -241,10 +254,15 @@ impl Blur {
                     mapped_at_creation: false,
                 });
                 queue.write_buffer(&buffer, 0, &bytes);
+                Some((&self.paint, buffer))
+            } else {
+                None
+            };
+            if let Some((pipeline, buffer)) = pass {
                 self.pass(
                     device,
                     &mut encoder,
-                    &self.paint,
+                    pipeline,
                     (&slot.target, &slot.out_view),
                     &buffer,
                     size,

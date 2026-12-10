@@ -357,6 +357,7 @@ impl Projected<'_> {
             height,
             sigma: (0.0, 0.0),
             image,
+            luma: None,
             paint: Some(PaintJob {
                 matrix: [row(0), row(1), row(2)],
                 ..job

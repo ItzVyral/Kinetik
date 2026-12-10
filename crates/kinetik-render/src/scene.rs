@@ -12,7 +12,7 @@ use crate::text::{TextCtx, draw_text};
 use kinetik_anim::{active_camera, evaluate_transform, world_matrices};
 use kinetik_core::{
     BlendMode, BlurDimensions, Color, Composition, Effect, FillRule, Gradient, Layer, LayerKind,
-    LineJoin, Mask, MaskMode, Project, Tempo,
+    LineJoin, Mask, MaskMode, MatteMode, Project, Tempo,
 };
 use kinetik_shapes::{Brush, DrawOp, PaintStyle, affine_from_mat4, evaluate_shape};
 use kinetik_text::FontDb;
@@ -54,11 +54,17 @@ fn blend_mode(b: BlendMode) -> PenikoBlend {
         BlendMode::Saturation => Mix::Saturation,
         BlendMode::Color => Mix::Color,
         BlendMode::Luminosity => Mix::Luminosity,
+        BlendMode::StencilAlpha
+        | BlendMode::StencilLuma
+        | BlendMode::SilhouetteAlpha
+        | BlendMode::SilhouetteLuma => Mix::Normal,
     };
-    let compose = if b == BlendMode::Add {
-        Compose::Plus
-    } else {
-        Compose::SrcOver
+    let compose = match b {
+        BlendMode::Add => Compose::Plus,
+        // Le calque découpe (Stencil) ou perce (Silhouette) tout ce qui est dessous.
+        BlendMode::StencilAlpha | BlendMode::StencilLuma => Compose::DestIn,
+        BlendMode::SilhouetteAlpha | BlendMode::SilhouetteLuma => Compose::DestOut,
+        _ => Compose::SrcOver,
     };
     PenikoBlend::new(mix, compose)
 }
@@ -213,6 +219,7 @@ fn feathered_mask(
         sigma,
         image: Offscreen::placeholder(width, height),
         paint: None,
+        luma: None,
     })
 }
 
@@ -259,10 +266,17 @@ fn build_comp(
     };
     let any_solo = comp.layers.iter().any(|l| l.switches.solo);
     let bounds = comp_rect(comp);
+    // Cache implicite (calque juste au-dessus d'un calque caché) : pas dessiné lui-même.
+    let implicit_matte = |j: usize| {
+        comp.layers
+            .get(j + 1)
+            .and_then(|l| l.matte)
+            .is_some_and(|m| m.layer.is_none())
+    };
     // layers[0] est au-dessus : on dessine du dernier au premier.
     let drawn: Vec<usize> = (0..comp.layers.len())
         .rev()
-        .filter(|&i| layer_is_drawn(&comp.layers[i], comp, t, any_solo))
+        .filter(|&i| layer_is_drawn(&comp.layers[i], comp, t, any_solo) && !implicit_matte(i))
         .collect();
     let three_d = drawn.iter().any(|&i| comp.layers[i].switches.three_d);
     let camera_now = three_d.then(|| active_camera(comp, t, &world_now));
@@ -276,12 +290,34 @@ fn build_comp(
         bounds,
         depth,
     };
+    let space_of = |i: usize| {
+        let l = &comp.layers[i];
+        let cam = if blurs(l) { camera_later } else { camera_now };
+        match cam.filter(|_| l.switches.three_d) {
+            Some(cam) => Space::Projected(Projection::new(&cam, world(i), bounds)),
+            None => Space::Flat(base * affine_from_mat4(world(i))),
+        }
+    };
+    // Cache de piste d'un calque : (calque source, repère, actif à cet instant, mode).
+    let matte_of = |i: usize| {
+        let m = comp.layers[i].matte?;
+        let j = match m.layer {
+            Some(id) => comp.layer_index(id)?,
+            None => i.checked_sub(1)?,
+        };
+        let source = &comp.layers[j];
+        let active = source.is_active(t, comp.tempo.as_ref(), comp.duration)
+            && !matches!(
+                source.kind,
+                LayerKind::Null | LayerKind::Audio(_) | LayerKind::Camera(_)
+            );
+        (j != i).then(|| (source, space_of(j), active, m.mode))
+    };
     let mut k = 0;
     while k < drawn.len() {
         let i = drawn[k];
         if !comp.layers[i].switches.three_d || camera_now.is_none() {
-            let space = Space::Flat(base * affine_from_mat4(world(i)));
-            draw_one(&cx, &comp.layers[i], space, scene, ctx);
+            draw_entry(&cx, &comp.layers[i], space_of(i), matte_of(i), scene, ctx);
             k += 1;
             continue;
         };
@@ -293,13 +329,9 @@ fn build_comp(
         }
         let projs: Vec<Projection> = run
             .iter()
-            .filter_map(|&i| {
-                let cam = if blurs(&comp.layers[i]) {
-                    camera_later
-                } else {
-                    camera_now
-                }?;
-                Some(Projection::new(&cam, world(i), bounds))
+            .filter_map(|&i| match space_of(i) {
+                Space::Projected(p) => Some(p),
+                Space::Flat(_) => None,
             })
             .collect();
         let rects: Vec<Rect> = run
@@ -321,18 +353,117 @@ fn build_comp(
             .map(|(p, r)| p.rect_bbox(*r))
             .collect();
         for j in depth_order(&planes, &screen) {
-            draw_one(
-                &cx,
-                &comp.layers[run[j]],
-                Space::Projected(projs[j]),
-                scene,
-                ctx,
-            );
+            let i = run[j];
+            let space = Space::Projected(projs[j]);
+            draw_entry(&cx, &comp.layers[i], space, matte_of(i), scene, ctx);
         }
     }
 }
 
+/// Un calque et son éventuel cache de piste : dans une couche isolée, le calque puis le cache
+/// en `DestIn` (alpha, luminance) ou `DestOut` (alpha inversé). Un cache hors de sa durée
+/// masque tout (sauf inversé).
+fn draw_entry(
+    cx: &CompCtx<'_>,
+    layer: &Layer,
+    space: Space,
+    matte: Option<(&Layer, Space, bool, MatteMode)>,
+    scene: &mut dyn Canvas,
+    ctx: &mut TextCtx<'_>,
+) {
+    let Some((source, mspace, active, mode)) = matte else {
+        draw_one(cx, layer, space, scene, ctx);
+        return;
+    };
+    scene.push_layer(PenikoBlend::default(), 1.0, cx.base, &cx.bounds);
+    draw_one(cx, layer, space, scene, ctx);
+    let inverted = matches!(mode, MatteMode::AlphaInverted | MatteMode::LumaInverted);
+    match mode {
+        MatteMode::Alpha | MatteMode::AlphaInverted => {
+            let c = if inverted {
+                Compose::DestOut
+            } else {
+                Compose::DestIn
+            };
+            scene.push_layer(compose(c), 1.0, cx.base, &cx.bounds);
+            if active {
+                draw_one(cx, source, mspace, scene, ctx);
+            }
+            scene.pop_layer();
+        }
+        MatteMode::Luma | MatteMode::LumaInverted => {
+            scene.push_layer(compose(Compose::DestIn), 1.0, cx.base, &cx.bounds);
+            let projective = scene.is_projective();
+            let src = active.then_some(source);
+            if let Some(off) = luma_offscreen(cx, src, mspace, inverted, projective, ctx) {
+                let at = Affine::translate((f64::from(off.x), f64::from(off.y)));
+                scene.draw_image(&off.image, at);
+                ctx.offscreen.push(off);
+            }
+            scene.pop_layer();
+        }
+    }
+    scene.pop_layer();
+}
+
+/// Rendu hors écran d'un calque (ou de rien) converti en cache de luminance sur le GPU.
+fn luma_offscreen(
+    cx: &CompCtx<'_>,
+    layer: Option<&Layer>,
+    space: Space,
+    inverted: bool,
+    projective: bool,
+    ctx: &mut TextCtx<'_>,
+) -> Option<Offscreen> {
+    let limit = if projective {
+        cx.base.transform_rect_bbox(cx.bounds)
+    } else {
+        ctx.out
+    };
+    // Inversé : la zone entière (hors du calque, le cache vaut 1).
+    let zone = match layer {
+        Some(l) if !inverted => {
+            let local = layer_bounds(cx.project, cx.comp, l, cx.layer_time(l), ctx.fonts)?;
+            space
+                .bbox(local, cx.base)?
+                .inflate(2.0, 2.0)
+                .intersect(limit)
+        }
+        _ => limit,
+    };
+    if zone.width() < 1.0 || zone.height() < 1.0 {
+        return None;
+    }
+    let (x0, y0) = (zone.x0.floor(), zone.y0.floor());
+    let (width, height) = ((zone.x1.ceil() - x0) as u32, (zone.y1.ceil() - y0) as u32);
+    let shift = Affine::translate((-x0, -y0));
+    let mut sub = Scene::new();
+    if let Some(l) = layer {
+        let shifted = CompCtx {
+            base: shift * cx.base,
+            ..*cx
+        };
+        let space = match space {
+            Space::Flat(a) => Space::Flat(shift * a),
+            p @ Space::Projected(_) => p,
+        };
+        draw_one(&shifted, l, space, &mut sub, ctx);
+    }
+    Some(Offscreen {
+        scene: sub,
+        x: x0 as i32,
+        y: y0 as i32,
+        width,
+        height,
+        sigma: (0.0, 0.0),
+        image: Offscreen::placeholder(width, height),
+        paint: None,
+        luma: Some(inverted),
+    })
+}
+
 /// Contexte d'une comp en cours de dessin.
+#[derive(Clone, Copy)]
 struct CompCtx<'a> {
     project: &'a Project,
     comp: &'a Composition,
@@ -483,6 +614,24 @@ fn draw_one(
             return;
         }
     }
+    if matches!(
+        layer.blend,
+        BlendMode::StencilLuma | BlendMode::SilhouetteLuma
+    ) {
+        // Stencil / Silhouette Luma : la luminance du calque (opacité comprise) découpe ou perce
+        // ce qui est dessous.
+        let mut plain = layer.clone();
+        plain.blend = BlendMode::Normal;
+        let projective = scene.is_projective();
+        scene.push_layer(blend_mode(layer.blend), 1.0, cx.base, &cx.bounds);
+        if let Some(off) = luma_offscreen(cx, Some(&plain), space, false, projective, ctx) {
+            let at = Affine::translate((f64::from(off.x), f64::from(off.y)));
+            scene.draw_image(&off.image, at);
+            ctx.offscreen.push(off);
+        }
+        scene.pop_layer();
+        return;
+    }
     let masked = layer.masks.iter().any(|m| m.mode != MaskMode::None);
     let scale = space.scale(local.unwrap_or_default(), cx.base);
     let sigma = blur_sigma(layer, local_t, tempo, scale);
@@ -522,6 +671,8 @@ pub struct Offscreen {
     pub image: peniko::ImageData,
     /// Remplissage en perspective à peindre sur la couverture rendue (au lieu d'un flou).
     pub paint: Option<PaintJob>,
+    /// Cache de luminance (inversé si `true`) : la luminance du rendu devient son alpha.
+    pub luma: Option<bool>,
 }
 
 /// Dégradé d'un remplissage en perspective, évalué par pixel sur la couverture de la forme
@@ -657,6 +808,7 @@ fn offscreen_layer(
         sigma,
         image: Offscreen::placeholder(width, height),
         paint: None,
+        luma: None,
     })
 }
 
@@ -766,8 +918,10 @@ fn draw_layer(
         LayerKind::Text(text) => draw_text(scene, ctx, text, local_t, tempo, affine),
         LayerKind::Comp(id) => {
             if let Some(inner) = project.comps.get(id).filter(|_| depth < MAX_PRECOMP_DEPTH) {
-                // Une précomposition est découpée à ses propres dimensions, comme dans AE.
-                scene.push_clip_layer(affine, &comp_rect(inner));
+                // Une précomposition est rendue à part (couche isolée : ses modes de fusion et
+                // ses Stencils n'atteignent pas la comp parente) et découpée à ses dimensions,
+                // comme dans AE.
+                scene.push_layer(PenikoBlend::default(), 1.0, affine, &comp_rect(inner));
                 // Précomp : son contenu reçoit le décalage de motion blur du calque.
                 build_comp(
                     project,
@@ -945,6 +1099,8 @@ pub fn build_scene_at(
         offscreen: &mut offscreen,
         out: comp_rect(comp),
     };
+    // Le fond fait partie de la composition (les modes de fusion s'y appliquent, comme sur le
+    // fond d'une page dans la référence ; un Stencil le découpe aussi).
     build_comp(
         project,
         comp,
