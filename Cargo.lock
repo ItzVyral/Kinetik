@@ -1917,11 +1917,15 @@ name = "kinetik-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "kinetik-anim",
  "kinetik-audio",
  "kinetik-core",
  "kinetik-export",
  "kinetik-io",
  "kinetik-render",
+ "kinetik-text",
+ "ron",
+ "skrifa 0.50.0",
 ]
 
 [[package]]

@@ -22,3 +22,9 @@ kinetik-render.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+kinetik-anim.workspace = true
+kinetik-text.workspace = true
+ron.workspace = true
+skrifa.workspace = true
