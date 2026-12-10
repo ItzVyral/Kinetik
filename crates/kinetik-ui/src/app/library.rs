@@ -24,8 +24,11 @@ pub struct LibraryState {
 
 const CARD_W: f32 = 168.0;
 
-/// Médias vidéo et image du projet : (identifiant, chemin, durée).
-fn clips(s: &State) -> Vec<(String, Option<PathBuf>, Option<f64>, Option<(f64, f64)>)> {
+/// Clip de la bibliothèque : identifiant, chemin, durée, points I/O.
+type Clip = (String, Option<PathBuf>, Option<f64>, Option<(f64, f64)>);
+
+/// Médias vidéo et image du projet.
+fn clips(s: &State) -> Vec<Clip> {
     s.doc
         .project
         .assets
