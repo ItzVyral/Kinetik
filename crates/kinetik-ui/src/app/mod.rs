@@ -708,6 +708,7 @@ fn menus(ui: &mut egui::Ui, s: &mut State, dock: &mut DockState<Tab>) {
             }
             ui.separator();
             menu_item(ui, s, Action::ImportAudio);
+            menu_item(ui, s, Action::ImportSvg);
             menu_item(ui, s, Action::Export);
         });
         ui.menu_button("Édition", |ui| {
@@ -1244,6 +1245,22 @@ impl State {
         self.set_status("Musique importée : « Détecter le tempo » pour caler la grille");
     }
 
+    fn import_svg(&mut self) {
+        let Some(p) = rfd::FileDialog::new()
+            .add_filter("SVG", &["svg"])
+            .pick_file()
+        else {
+            return;
+        };
+        match kinetik_io::svg_layer(&p) {
+            Ok(layer) => {
+                self.add_layer("Importer un SVG", |_, _| layer);
+                self.set_status(format!("SVG importé : {}", p.display()));
+            }
+            Err(e) => self.set_status(format!("{} : {e}", p.display())),
+        }
+    }
+
     /// Exécute une action.
     pub fn run(&mut self, a: Action, ctx: &egui::Context) {
         let tempo = self.tempo();
@@ -1424,6 +1441,7 @@ impl State {
                 self.set_status(format!("Magnétisme {state}"));
             }
             Action::ImportAudio => self.import_audio(),
+            Action::ImportSvg => self.import_svg(),
             Action::DetectTempo => {
                 let msg = match self.music.as_mut().map(audio::Music::analyze) {
                     Some(true) => "Analyse du tempo…",

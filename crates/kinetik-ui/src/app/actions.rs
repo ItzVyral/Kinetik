@@ -61,6 +61,7 @@ pub enum Action {
     SafeZones,
     Snapping,
     ImportAudio,
+    ImportSvg,
     DetectTempo,
     FitViewer,
 }
@@ -84,6 +85,7 @@ impl Action {
         Action::Export,
         Action::CompSettings,
         Action::ImportAudio,
+        Action::ImportSvg,
         Action::DetectTempo,
         Action::Undo,
         Action::Redo,
@@ -195,6 +197,7 @@ impl Action {
             Action::SafeZones => "Zones de sécurité",
             Action::Snapping => "Magnétisme",
             Action::ImportAudio => "Importer une musique…",
+            Action::ImportSvg => "Importer un SVG en calque de forme…",
             Action::DetectTempo => "Détecter le tempo de la musique",
             Action::FitViewer => "Ajuster le viewer à la fenêtre",
         }
@@ -259,6 +262,7 @@ impl Action {
             Action::SafeZones => ks(NONE, Key::Quote),
             Action::Snapping => ks(CTRL.plus(SHIFT), Key::Semicolon),
             Action::ImportAudio => ks(CTRL, Key::I),
+            Action::ImportSvg => None,
             Action::DetectTempo => None,
             Action::FitViewer => ks(SHIFT, Key::Slash),
         }
