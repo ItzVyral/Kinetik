@@ -147,6 +147,16 @@ Docs : `docs/engine/format-projet.md` (métrage), `docs/after-effects/01-concept
 - [ ] Remplacement de ciel ou de fond à partir d'un masque.
 **Acceptation :** un cœur suit la tête de Marin sur un plan de 3 s sans glissement visible.
 
+## Phase 16 — Couleur et étalonnage
+- [ ] ⭐ Courbes, niveaux, exposition, teinte/saturation, luminosité/contraste.
+- [ ] Roues chromatiques (lift, gamma, gain) et vibrance.
+- [ ] Import de LUT `.cube`, LUT intégrées pour les styles d'edit courants.
+- [ ] Correction sélective (qualificateur HSL).
+- [ ] Looks en un clic : rose pastel, néon, VHS, noir et blanc contrasté.
+- [ ] Scopes : histogramme, waveform, vectorscope.
+- [ ] Pipeline flottant 16 bits de bout en bout (rendu Vello en 8 bits aujourd'hui), OCIO/ACES.
+**Acceptation :** l'étalonnage rose de l'edit « her » se fait avec un seul calque d'effets et une LUT, sans solides empilés.
+
 ---
 
 ## Journal des décisions
