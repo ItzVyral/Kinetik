@@ -31,6 +31,21 @@ pub enum BlendMode {
     Saturation,
     Color,
     Luminosity,
+    LinearBurn,
+    /// Somme bornée (identique à Add pour les couleurs, alpha en source-over).
+    LinearDodge,
+    VividLight,
+    LinearLight,
+    PinLight,
+    HardMix,
+    Subtract,
+    Divide,
+    /// Couleur entière la plus sombre (luminance).
+    DarkerColor,
+    /// Couleur entière la plus claire (luminance).
+    LighterColor,
+    /// Pixels tirés au hasard selon l'opacité (déterministe).
+    Dissolve,
     /// Le calque découpe tout ce qui est dessous selon son alpha (Stencil Alpha).
     StencilAlpha,
     /// Le calque perce tout ce qui est dessous selon son alpha (Silhouette Alpha).
