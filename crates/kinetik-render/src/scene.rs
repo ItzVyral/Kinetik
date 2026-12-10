@@ -1748,13 +1748,32 @@ pub fn build_scene_at(
     missing: &mut Vec<char>,
     hook: Option<&dyn kinetik_anim::TransformHook>,
 ) -> Frame {
+    build_scene_scaled(project, comp, t, delta, 1.0, fonts, missing, hook)
+}
+
+/// Comme [`build_scene_at`], à la résolution `scale` (1 : pleine, 0,5 : moitié…) : la scène
+/// est réduite à la racine, rendus hors écran et rayons de flou compris (aperçu en résolution
+/// réduite d'AE, `08-interface-et-raccourcis.md` §1). La cible fait
+/// [`scaled_size`]`(comp.size, scale)`.
+#[allow(clippy::too_many_arguments, reason = "paramètres du rendu d'une image")]
+pub fn build_scene_scaled(
+    project: &Project,
+    comp: &Composition,
+    t: f64,
+    delta: f64,
+    scale: f64,
+    fonts: &mut FontDb,
+    missing: &mut Vec<char>,
+    hook: Option<&dyn kinetik_anim::TransformHook>,
+) -> Frame {
     let mut scene = Scene::new();
     let mut offscreen = Vec::new();
+    let (w, h) = scaled_size(comp.size, scale);
     let mut ctx = TextCtx {
         fonts,
         missing,
         offscreen: &mut offscreen,
-        out: comp_rect(comp),
+        out: Rect::new(0.0, 0.0, f64::from(w), f64::from(h)),
         hook,
     };
     // Le fond fait partie de la composition (les modes de fusion s'y appliquent, comme sur le
@@ -1766,10 +1785,21 @@ pub fn build_scene_at(
         delta,
         &mut scene,
         &mut ctx,
-        Affine::IDENTITY,
+        Affine::scale(scale),
         0,
     );
     Frame { scene, offscreen }
+}
+
+/// Taille de l'image d'une comp de taille `size` rendue à la résolution `scale` (au moins
+/// 1 pixel, arrondie au pixel supérieur comme AE).
+pub fn scaled_size(size: (u32, u32), scale: f64) -> (u32, u32) {
+    let f = |v: u32| ((f64::from(v) * scale).ceil() as u32).max(1);
+    if (scale - 1.0).abs() < 1e-12 {
+        size
+    } else {
+        (f(size.0), f(size.1))
+    }
 }
 
 #[cfg(test)]

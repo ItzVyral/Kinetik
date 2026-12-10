@@ -47,6 +47,98 @@ impl Image {
     }
 }
 
+impl Image {
+    /// Réduction par moyenne de blocs `k`×`k` (alpha prémultiplié pendant la moyenne) : sert à
+    /// comparer un rendu en résolution réduite au rendu plein (tests). Les bords incomplets sont
+    /// moyennés sur les pixels présents.
+    pub fn box_downsample(&self, k: u32) -> Image {
+        let k = k.max(1);
+        let (w, h) = (self.width.div_ceil(k), self.height.div_ceil(k));
+        let mut out = Image::new(w, h);
+        for y in 0..h {
+            for x in 0..w {
+                let mut acc = [0.0f64; 4];
+                let mut n = 0.0;
+                for yy in y * k..((y + 1) * k).min(self.height) {
+                    for xx in x * k..((x + 1) * k).min(self.width) {
+                        let i = (yy * self.width + xx) as usize * 4;
+                        let a = f64::from(self.pixels[i + 3]);
+                        for c in 0..3 {
+                            acc[c] += f64::from(self.pixels[i + c]) * a;
+                        }
+                        acc[3] += a;
+                        n += 1.0;
+                    }
+                }
+                let o = (y * w + x) as usize * 4;
+                if acc[3] > 0.0 {
+                    for c in 0..3 {
+                        out.pixels[o + c] = (acc[c] / acc[3]).round() as u8;
+                    }
+                }
+                out.pixels[o + 3] = (acc[3] / n).round() as u8;
+            }
+        }
+        out
+    }
+}
+
+/// Résolution de rendu (menu « Résolution » du viewer et des réglages de rendu d'AE,
+/// `08-interface-et-raccourcis.md` §1) : un pixel rendu pour 1, 2, 3 ou 4 pixels de comp.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Resolution {
+    #[default]
+    Full,
+    Half,
+    Third,
+    Quarter,
+}
+
+impl Resolution {
+    pub const ALL: [Resolution; 4] = [
+        Resolution::Full,
+        Resolution::Half,
+        Resolution::Third,
+        Resolution::Quarter,
+    ];
+
+    /// Pixels de comp par pixel rendu (1 à 4).
+    pub fn divisor(self) -> u32 {
+        match self {
+            Resolution::Full => 1,
+            Resolution::Half => 2,
+            Resolution::Third => 3,
+            Resolution::Quarter => 4,
+        }
+    }
+
+    /// Échelle de rendu (1, 1/2, 1/3, 1/4).
+    pub fn scale(self) -> f64 {
+        1.0 / f64::from(self.divisor())
+    }
+
+    /// Libellé d'AE en français.
+    pub fn label(self) -> &'static str {
+        match self {
+            Resolution::Full => "Intégrale",
+            Resolution::Half => "Demie",
+            Resolution::Third => "Tiers",
+            Resolution::Quarter => "Quart",
+        }
+    }
+
+    /// `full`, `half`, `third`, `quarter` (ou 1, 2, 3, 4).
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_lowercase().as_str() {
+            "full" | "1" | "integrale" | "intégrale" => Some(Resolution::Full),
+            "half" | "2" | "demie" => Some(Resolution::Half),
+            "third" | "3" | "tiers" => Some(Resolution::Third),
+            "quarter" | "4" | "quart" => Some(Resolution::Quarter),
+            _ => None,
+        }
+    }
+}
+
 /// Écart maximal entre deux images de même taille, par composante (0–255). `None` si les tailles
 /// diffèrent.
 pub fn max_abs_diff(a: &Image, b: &Image) -> Option<u8> {
@@ -109,6 +201,20 @@ pub fn ssim(a: &Image, b: &Image) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn box_downsample_averages_premultiplied() {
+        let mut img = Image::new(3, 2);
+        // Pixel opaque rouge + pixel transparent : la couleur reste rouge, alpha moitié.
+        img.pixels[0..4].copy_from_slice(&[255, 0, 0, 255]);
+        img.pixels[4..8].copy_from_slice(&[0, 255, 0, 0]);
+        let d = img.box_downsample(2);
+        assert_eq!((d.width, d.height), (2, 1));
+        assert_eq!(d.pixel(0, 0), Some([255, 0, 0, 64]));
+        assert_eq!(d.pixel(1, 0), Some([0, 0, 0, 0]));
+        assert_eq!(Resolution::parse("Half"), Some(Resolution::Half));
+        assert_eq!(Resolution::Third.divisor(), 3);
+    }
 
     fn solid(w: u32, h: u32, c: [u8; 4]) -> Image {
         Image {

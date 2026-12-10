@@ -8,16 +8,17 @@ mod expr;
 pub mod gpu;
 pub mod image;
 mod offscreen;
+pub mod parallel;
 mod project;
 pub mod scene;
 mod text;
 pub mod turbulence;
 
 pub use gpu::{GpuError, GpuRenderer};
-pub use image::{Image, max_abs_diff, ssim};
+pub use image::{Image, Resolution, max_abs_diff, ssim};
 pub use scene::{
-    Frame, Offscreen, PaintJob, Pass, build_scene, build_scene_at, layer_bounds, shutter_offsets,
-    to_peniko,
+    Frame, Offscreen, PaintJob, Pass, build_scene, build_scene_at, build_scene_scaled,
+    layer_bounds, scaled_size, shutter_offsets, to_peniko,
 };
 pub use vello::kurbo;
 /// wgpu tel que l'utilise Vello (même version que celle d'eframe/egui-wgpu).
@@ -130,13 +131,25 @@ impl Renderer {
         t: f64,
         view: &wgpu::TextureView,
     ) -> Result<(), RenderError> {
+        self.render_to_view_scaled(project, comp_id, t, 1.0, view)
+    }
+
+    /// Comme [`Self::render_to_view`], à la résolution `scale` : la texture fait
+    /// [`scaled_size`]`(comp.size, scale)`.
+    pub fn render_to_view_scaled(
+        &mut self,
+        project: &Project,
+        comp_id: &str,
+        t: f64,
+        scale: f64,
+        view: &wgpu::TextureView,
+    ) -> Result<(), RenderError> {
         let comp = project
             .comp(comp_id)
             .ok_or_else(|| RenderError::UnknownComp(comp_id.to_owned()))?;
-        let frames = self.frames(project, comp, t);
-        Ok(self
-            .gpu
-            .render_frames_to_view(&frames, view, comp.size.0, comp.size.1)?)
+        let frames = self.frames(project, comp, t, scale);
+        let (w, h) = scaled_size(comp.size, scale);
+        Ok(self.gpu.render_frames_to_view(&frames, view, w, h)?)
     }
 
     /// Boîtes englobantes des calques de `comp_id` à `t`, dans le repère de chaque calque
@@ -154,6 +167,36 @@ impl Renderer {
             .iter()
             .map(|l| layer_bounds(project, comp, l, t, &mut self.fonts))
             .collect()
+    }
+
+    /// Moteur jumeau pour un autre fil : même GPU, mêmes polices et dossier de projet, son
+    /// propre moteur d'expressions. Le rendu étant une fonction pure du projet et du temps, les
+    /// deux produisent les mêmes images.
+    pub fn fork(&self) -> Result<Self, RenderError> {
+        Ok(Self {
+            gpu: self.gpu.fork()?,
+            fonts: self.fonts.fork(),
+            missing: Vec::new(),
+            expressions: None,
+            expression_errors: Vec::new(),
+            project_dir: self.project_dir.clone(),
+            audio: self.audio.clone(),
+        }
+        .with_expressions())
+    }
+
+    /// Reprend les diagnostics (glyphes manquants, erreurs d'expressions) d'un jumeau.
+    pub fn absorb(&mut self, other: &Renderer) {
+        for c in &other.missing {
+            if !self.missing.contains(c) {
+                self.missing.push(*c);
+            }
+        }
+        for e in &other.expression_errors {
+            if !self.expression_errors.contains(e) {
+                self.expression_errors.push(e.clone());
+            }
+        }
     }
 
     fn with_expressions(mut self) -> Self {
@@ -214,7 +257,7 @@ impl Renderer {
     }
 
     /// Scènes à rendre pour l'image `t` : une, ou les sous-images de motion blur.
-    fn frames(&mut self, project: &Project, comp: &Composition, t: f64) -> Vec<Frame> {
+    fn frames(&mut self, project: &Project, comp: &Composition, t: f64, scale: f64) -> Vec<Frame> {
         let offsets = shutter_offsets(project, comp, t);
         let codes: Vec<&String> = project
             .comps
@@ -226,7 +269,7 @@ impl Renderer {
             let (fonts, missing) = (&mut self.fonts, &mut self.missing);
             return offsets
                 .into_iter()
-                .map(|d| build_scene_at(project, comp, t, d, fonts, missing, None))
+                .map(|d| build_scene_scaled(project, comp, t, d, scale, fonts, missing, None))
                 .collect();
         }
         let audio = if codes.iter().any(|c| c.contains("audio")) {
@@ -241,7 +284,7 @@ impl Renderer {
         let (fonts, missing) = (&mut self.fonts, &mut self.missing);
         let frames = offsets
             .into_iter()
-            .map(|d| build_scene_at(project, comp, t, d, fonts, missing, Some(&hook)))
+            .map(|d| build_scene_scaled(project, comp, t, d, scale, fonts, missing, Some(&hook)))
             .collect();
         for e in hook.errors.into_inner() {
             if !self.expression_errors.contains(&e) {
@@ -300,10 +343,22 @@ impl Renderer {
         comp_id: &str,
         t: f64,
     ) -> Result<Image, RenderError> {
+        self.render_scaled(project, comp_id, t, 1.0)
+    }
+
+    /// Image de la composition à la résolution `scale` (1 : pleine, 0,5 : moitié…).
+    pub fn render_scaled(
+        &mut self,
+        project: &Project,
+        comp_id: &str,
+        t: f64,
+        scale: f64,
+    ) -> Result<Image, RenderError> {
         let comp = project
             .comp(comp_id)
             .ok_or_else(|| RenderError::UnknownComp(comp_id.to_owned()))?;
-        let frames = self.frames(project, comp, t);
-        Ok(self.gpu.render_frames(&frames, comp.size.0, comp.size.1)?)
+        let frames = self.frames(project, comp, t, scale);
+        let (w, h) = scaled_size(comp.size, scale);
+        Ok(self.gpu.render_frames(&frames, w, h)?)
     }
 }
