@@ -370,3 +370,45 @@ fn assistant_portrait() {
     assert!(status.success());
     golden("assistant-portrait", project.to_str().unwrap(), 3.4);
 }
+
+/// Calque d'effets (Adjustment Layer d'AE) : flou et teinte sur tout ce qui est dessous, à
+/// travers son masque et à son opacité ; le calque au-dessus reste net.
+#[test]
+fn adjustment_layer() {
+    golden("adjustment", "tests/golden/adjustment.kinetik", 0.0);
+}
+
+/// Sans effet, un calque d'effets ne change aucun pixel.
+#[test]
+fn adjustment_layer_without_effects_is_neutral() {
+    let root = root();
+    let dir = root.join("target/golden-adjustment");
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = std::fs::read_to_string(root.join("tests/golden/adjustment.kinetik")).unwrap();
+    let start = src.find("          effects: [").unwrap();
+    let end = start + src[start..].find("          ],\n").unwrap() + "          ],\n".len();
+    let neutral = format!("{}{}", &src[..start], &src[end..]);
+    let without = src.replace(
+        &src[src
+            .find("        (\n          name: \"calque d'effets\"")
+            .unwrap()..src.find("        (\n          name: \"texte\"").unwrap()],
+        "",
+    );
+    let mut images = Vec::new();
+    for (name, text) in [("neutre", neutral), ("sans", without)] {
+        let project = dir.join(format!("{name}.kinetik"));
+        std::fs::write(&project, text).unwrap();
+        let out = dir.join(format!("{name}.png"));
+        let status = Command::new(env!("CARGO_BIN_EXE_kinetik-cli"))
+            .arg("render")
+            .arg(&project)
+            .args(["--no-system-fonts", "--frame", "0", "-o"])
+            .arg(&out)
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success(), "{name}");
+        images.push(read_png(&out).unwrap());
+    }
+    assert_eq!(max_abs_diff(&images[0], &images[1]), Some(0));
+}
