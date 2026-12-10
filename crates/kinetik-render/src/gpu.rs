@@ -118,6 +118,15 @@ impl GpuRenderer {
         })
     }
 
+    /// Second moteur sur le même périphérique (autre fil de rendu ; les shaders sont recompilés).
+    pub fn fork(&self) -> Result<Self, GpuError> {
+        Self::from_device(
+            self.device.clone(),
+            self.queue.clone(),
+            self.adapter_name.clone(),
+        )
+    }
+
     /// Nom de l'adaptateur GPU utilisé.
     pub fn adapter_name(&self) -> &str {
         &self.adapter_name

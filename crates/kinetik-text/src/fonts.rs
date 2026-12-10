@@ -185,6 +185,20 @@ impl FontDb {
         Ok(db)
     }
 
+    /// Copie indépendante pour un autre fil de rendu : mêmes polices (données partagées, sans
+    /// relire le disque), caches de mise en page et de contours vides.
+    pub fn fork(&self) -> Self {
+        Self {
+            fcx: FontContext {
+                collection: self.fcx.collection.clone(),
+                source_cache: SourceCache::default(),
+            },
+            lcx: LayoutContext::new(),
+            outlines: HashMap::new(),
+            bundled_families: self.bundled_families.clone(),
+        }
+    }
+
     /// Enregistre toutes les polices `.ttf`/`.otf`/`.ttc` d'un dossier (récursivement).
     pub fn load_dir(&mut self, dir: &Path) -> Result<usize, FontError> {
         let mut files = Vec::new();
