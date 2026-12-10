@@ -1,0 +1,108 @@
+# Maintainer: vyral
+#
+# Paquet construit depuis ce dépôt (commits de la branche courante) :
+#   cd packaging/arch && makepkg -si
+# Désinstallation : sudo pacman -R kinetik-git
+# Pour l'AUR, remplacer la source par l'URL publique du dépôt git.
+
+pkgname=kinetik-git
+_pkgname=kinetik
+pkgver=0.1.0.r0.g0000000
+pkgrel=1
+pkgdesc="Typographie cinétique et motion design vectoriel, synchronisés à la musique"
+arch=('x86_64' 'aarch64')
+url="https://github.com/ItzVyral/Kinetik"
+license=('GPL-3.0-or-later' 'OFL-1.1')
+depends=(
+  'alsa-lib'
+  'ffmpeg'
+  'fontconfig'
+  'gcc-libs'
+  'glibc'
+  'libx11'
+  'libxcursor'
+  'libxi'
+  'libxkbcommon'
+  'libxrandr'
+  'vulkan-icd-loader'
+  'wayland'
+)
+makedepends=('cargo' 'git' 'librsvg' 'pkgconf')
+optdepends=(
+  'vulkan-driver: rendu GPU (vulkan-radeon, vulkan-intel ou nvidia-utils)'
+  'pipewire-alsa: sortie audio par PipeWire'
+  'xdg-desktop-portal: boîtes de dialogue Ouvrir et Enregistrer'
+)
+provides=("$_pkgname")
+conflicts=("$_pkgname")
+options=('!lto' '!debug')
+source=("$_pkgname::git+file://${startdir%/packaging/arch}")
+sha256sums=('SKIP')
+
+pkgver() {
+  cd "$_pkgname"
+  local version
+  version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
+  printf "%s.r%s.g%s" "$version" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+prepare() {
+  cd "$_pkgname"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$_pkgname"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release -p kinetik-ui -p kinetik-cli
+
+  # Icônes PNG de l'application : version 32 px (traits épaissis) jusqu'à 48 px, puis 512.
+  mkdir -p icons
+  local size svg
+  for size in 16 22 24 32 48 64 128 256 512; do
+    svg=assets/branding/kinetik.svg
+    ((size <= 48)) && svg=assets/branding/Icon/32.svg
+    rsvg-convert -w "$size" -h "$size" "$svg" -o "icons/$size.png"
+  done
+}
+
+check() {
+  cd "$_pkgname"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  # Modèle et animation : purs (sans GPU ni son), donc vérifiables pendant la construction.
+  cargo test --frozen --release -p kinetik-core -p kinetik-anim
+}
+
+package() {
+  cd "$_pkgname"
+  install -Dm755 target/release/kinetik "$pkgdir/usr/bin/kinetik"
+  install -Dm755 target/release/kinetik-cli "$pkgdir/usr/bin/kinetik-cli"
+
+  # Bureau : lanceur, type MIME .kinetik (double-clic), icônes.
+  install -Dm644 packaging/linux/kinetik.desktop "$pkgdir/usr/share/applications/kinetik.desktop"
+  install -Dm644 packaging/linux/kinetik.xml "$pkgdir/usr/share/mime/packages/kinetik.xml"
+  local hicolor="$pkgdir/usr/share/icons/hicolor" size
+  install -Dm644 assets/branding/kinetik.svg "$hicolor/scalable/apps/kinetik.svg"
+  install -Dm644 assets/branding/kinetik.svg "$hicolor/scalable/mimetypes/application-x-kinetik.svg"
+  for size in 16 22 24 32 48 64 128 256 512; do
+    install -Dm644 "icons/$size.png" "$hicolor/${size}x${size}/apps/kinetik.png"
+    install -Dm644 "icons/$size.png" "$hicolor/${size}x${size}/mimetypes/application-x-kinetik.png"
+  done
+
+  # Polices livrées (cherchées dans /usr/share/kinetik/fonts) et leurs licences OFL.
+  local family
+  for family in assets/fonts/*/; do
+    family=$(basename "$family")
+    install -Dm644 -t "$pkgdir/usr/share/kinetik/fonts/$family" assets/fonts/"$family"/*.[ot]tf
+    install -Dm644 "assets/fonts/$family/OFL.txt" \
+      "$pkgdir/usr/share/licenses/$pkgname/fonts/$family/OFL.txt"
+  done
+
+  # Exemples et documentation.
+  install -Dm644 -t "$pkgdir/usr/share/kinetik/examples" examples/*.kinetik
+  install -Dm644 -t "$pkgdir/usr/share/kinetik/examples/presets" examples/presets/*.kinetik
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$_pkgname/README.md"
+}

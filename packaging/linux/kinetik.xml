@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-kinetik">
+    <comment>Kinetik project</comment>
+    <comment xml:lang="fr">Projet Kinetik</comment>
+    <sub-class-of type="text/plain"/>
+    <icon name="application-x-kinetik"/>
+    <glob pattern="*.kinetik"/>
+  </mime-type>
+</mime-info>

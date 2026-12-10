@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Kinetik
+GenericName=Motion design typographique
+GenericName[en]=Kinetic typography motion design
+Comment=Typographie cinétique et animation vectorielle synchronisées à la musique
+Comment[en]=Kinetic typography and vector animation synced to music
+Exec=kinetik %f
+Icon=kinetik
+Terminal=false
+Categories=AudioVideo;Video;AudioVideoEditing;
+MimeType=application/x-kinetik;
+Keywords=animation;motion;typography;kinetic;lyrics;after effects;lottie;video;
+StartupWMClass=kinetik
+StartupNotify=true
