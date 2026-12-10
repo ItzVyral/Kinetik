@@ -5,6 +5,7 @@
 
 mod canvas;
 mod expr;
+pub mod footage;
 pub mod gpu;
 pub mod image;
 mod offscreen;
