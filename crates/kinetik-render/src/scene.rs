@@ -7,8 +7,9 @@
 //! option de fusion linéaire viendra avec les effets (phase 8).
 
 use crate::canvas::Canvas;
+use crate::project::{Plane, Projected, Projection, depth_order};
 use crate::text::{TextCtx, draw_text};
-use kinetik_anim::{evaluate_transform, world_matrices};
+use kinetik_anim::{active_camera, evaluate_transform, world_matrices};
 use kinetik_core::{
     BlendMode, BlurDimensions, Color, Composition, Effect, FillRule, Gradient, Layer, LayerKind,
     Mask, MaskMode, Project, Tempo,
@@ -156,49 +157,204 @@ fn build_comp(
     base: Affine,
     depth: u32,
 ) {
-    let tempo = comp.tempo.as_ref();
     let world = world_matrices(comp, t);
     let any_solo = comp.layers.iter().any(|l| l.switches.solo);
     let bounds = comp_rect(comp);
-
     // layers[0] est au-dessus : on dessine du dernier au premier.
-    for (layer, matrix) in comp.layers.iter().zip(&world).rev() {
-        if !layer_is_drawn(layer, comp, t, any_solo) {
+    let drawn: Vec<usize> = (0..comp.layers.len())
+        .rev()
+        .filter(|&i| layer_is_drawn(&comp.layers[i], comp, t, any_solo))
+        .collect();
+    let camera = drawn
+        .iter()
+        .any(|&i| comp.layers[i].switches.three_d)
+        .then(|| active_camera(comp, t, &world));
+    let cx = CompCtx {
+        project,
+        comp,
+        t,
+        base,
+        bounds,
+        depth,
+    };
+    let mut k = 0;
+    while k < drawn.len() {
+        let i = drawn[k];
+        let Some(cam) = camera.filter(|_| comp.layers[i].switches.three_d) else {
+            let space = Space::Flat(base * affine_from_mat4(world[i]));
+            draw_one(&cx, &comp.layers[i], space, scene, ctx);
+            k += 1;
             continue;
+        };
+        // Calques 3D consécutifs : triés ensemble en profondeur (un calque 2D les sépare).
+        let mut run = Vec::new();
+        while k < drawn.len() && comp.layers[drawn[k]].switches.three_d {
+            run.push(drawn[k]);
+            k += 1;
         }
-        let local_t = layer.local_time(t, tempo);
-        let opacity =
-            (evaluate_transform(&layer.transform, local_t, tempo).opacity / 100.0).clamp(0.0, 1.0);
-        if opacity <= 0.0 {
-            continue;
+        let projs: Vec<Projection> = run
+            .iter()
+            .map(|&i| Projection::new(&cam, world[i], bounds))
+            .collect();
+        let rects: Vec<Rect> = run
+            .iter()
+            .map(|&i| {
+                layer_bounds(project, comp, &comp.layers[i], t, ctx.fonts)
+                    .unwrap_or(Rect::new(0.0, 0.0, 1.0, 1.0))
+            })
+            .collect();
+        let planes: Vec<Plane> = projs
+            .iter()
+            .zip(&rects)
+            .map(|(p, r)| Plane::new(p, *r))
+            .collect();
+        let screen: Vec<Option<Rect>> = projs
+            .iter()
+            .zip(&rects)
+            .map(|(p, r)| p.rect_bbox(*r))
+            .collect();
+        for j in depth_order(&planes, &screen) {
+            draw_one(
+                &cx,
+                &comp.layers[run[j]],
+                Space::Projected(projs[j]),
+                scene,
+                ctx,
+            );
         }
-        let affine = base * affine_from_mat4(*matrix);
-        let masked = layer.masks.iter().any(|m| m.mode != MaskMode::None);
-        let sigma = blur_sigma(layer, local_t, tempo, affine);
-        let blurred = sigma.0 > 0.1 || sigma.1 > 0.1;
-        let isolated = opacity < 1.0 || layer.blend != BlendMode::Normal || masked || blurred;
-        if isolated {
-            scene.push_layer(blend_mode(layer.blend), opacity as f32, base, &bounds);
+    }
+}
+
+/// Contexte d'une comp en cours de dessin.
+struct CompCtx<'a> {
+    project: &'a Project,
+    comp: &'a Composition,
+    /// Temps de comp.
+    t: f64,
+    /// Repère de la comp → repère du canevas.
+    base: Affine,
+    bounds: Rect,
+    depth: u32,
+}
+
+/// Repère d'un calque : affine (2D) ou projection perspective (3D).
+#[derive(Debug, Clone, Copy)]
+enum Space {
+    Flat(Affine),
+    Projected(Projection),
+}
+
+impl Space {
+    /// Boîte, dans le repère du canevas, d'un rectangle du calque (`base` : repère de la
+    /// comp → canevas, pour une projection).
+    fn bbox(&self, r: Rect, base: Affine) -> Option<Rect> {
+        match self {
+            Space::Flat(a) => Some(a.transform_rect_bbox(r)),
+            Space::Projected(p) => p.rect_bbox(r).map(|b| base.transform_rect_bbox(b)),
         }
-        if blurred {
-            // Flou : le calque (masques compris) est rendu hors écran dans sa boîte élargie de
-            // 3σ, flouté sur le GPU, puis posé comme une image.
-            if let Some(off) = offscreen_layer(
-                project, comp, layer, t, local_t, ctx, affine, base, depth, sigma,
-            ) {
-                let at = Affine::translate((f64::from(off.x), f64::from(off.y)));
-                scene.draw_image(&off.image, at);
-                ctx.offscreen.push(off);
-            }
-        } else {
-            draw_layer(project, comp, layer, local_t, scene, ctx, affine, depth);
+    }
+
+    /// Grossissement du calque (pour les rayons de flou).
+    fn scale(&self, r: Rect, base: Affine) -> f64 {
+        let det = |a: Affine| {
+            let c = a.as_coeffs();
+            (c[0] * c[3] - c[1] * c[2]).abs().sqrt()
+        };
+        match self {
+            Space::Flat(a) => det(*a),
+            Space::Projected(p) => p.scale_at(r) * det(base),
+        }
+    }
+}
+
+/// Contenu et masques d'un calque dans son repère, sur `canvas` (`base` : repère de la comp →
+/// canevas).
+fn draw_in_space(
+    cx: &CompCtx<'_>,
+    layer: &Layer,
+    local_t: f64,
+    space: Space,
+    base: Affine,
+    canvas: &mut dyn Canvas,
+    ctx: &mut TextCtx<'_>,
+) {
+    let tempo = cx.comp.tempo.as_ref();
+    let masked = layer.masks.iter().any(|m| m.mode != MaskMode::None);
+    match space {
+        Space::Flat(a) => {
+            draw_layer(
+                cx.project, cx.comp, layer, local_t, canvas, ctx, a, cx.depth,
+            );
             if masked {
-                apply_masks(scene, &layer.masks, local_t, tempo, affine, base, &bounds);
+                apply_masks(canvas, &layer.masks, local_t, tempo, a, base, &cx.bounds);
             }
         }
-        if isolated {
-            scene.pop_layer();
+        Space::Projected(proj) => {
+            let mut jobs = Vec::new();
+            let mut pc = Projected {
+                inner: canvas,
+                proj,
+                base,
+                jobs: &mut jobs,
+            };
+            let id = Affine::IDENTITY;
+            draw_layer(
+                cx.project, cx.comp, layer, local_t, &mut pc, ctx, id, cx.depth,
+            );
+            if masked {
+                let all = Rect::new(-1e6, -1e6, 1e6, 1e6);
+                apply_masks(&mut pc, &layer.masks, local_t, tempo, id, id, &all);
+            }
+            ctx.offscreen.extend(jobs);
         }
+    }
+}
+
+/// Un calque : opacité et mode de fusion (couche isolée), flou hors écran, contenu, masques.
+fn draw_one(
+    cx: &CompCtx<'_>,
+    layer: &Layer,
+    space: Space,
+    scene: &mut dyn Canvas,
+    ctx: &mut TextCtx<'_>,
+) {
+    let tempo = cx.comp.tempo.as_ref();
+    let local_t = layer.local_time(cx.t, tempo);
+    let opacity =
+        (evaluate_transform(&layer.transform, local_t, tempo).opacity / 100.0).clamp(0.0, 1.0);
+    if opacity <= 0.0 {
+        return;
+    }
+    let local = layer_bounds(cx.project, cx.comp, layer, cx.t, ctx.fonts);
+    if let (Space::Projected(p), Some(r)) = (&space, local) {
+        // Entièrement hors du cadre (ou derrière la caméra) : rien à dessiner.
+        if p.rect_bbox(r).is_none() {
+            return;
+        }
+    }
+    let masked = layer.masks.iter().any(|m| m.mode != MaskMode::None);
+    let scale = space.scale(local.unwrap_or_default(), cx.base);
+    let sigma = blur_sigma(layer, local_t, tempo, scale);
+    let blurred = sigma.0 > 0.1 || sigma.1 > 0.1;
+    let isolated = opacity < 1.0 || layer.blend != BlendMode::Normal || masked || blurred;
+    if isolated {
+        scene.push_layer(blend_mode(layer.blend), opacity as f32, cx.base, &cx.bounds);
+    }
+    if blurred {
+        // Flou : le calque (masques compris) est rendu hors écran dans sa boîte élargie de
+        // 3σ, flouté sur le GPU, puis posé comme une image.
+        let projective = scene.is_projective();
+        if let Some(off) = offscreen_layer(cx, layer, local_t, ctx, space, local, sigma, projective)
+        {
+            let at = Affine::translate((f64::from(off.x), f64::from(off.y)));
+            scene.draw_image(&off.image, at);
+            ctx.offscreen.push(off);
+        }
+    } else {
+        draw_in_space(cx, layer, local_t, space, cx.base, scene, ctx);
+    }
+    if isolated {
+        scene.pop_layer();
     }
 }
 
@@ -213,6 +369,38 @@ pub struct Offscreen {
     pub height: u32,
     pub sigma: (f64, f64),
     pub image: peniko::ImageData,
+    /// Remplissage en perspective à peindre sur la couverture rendue (au lieu d'un flou).
+    pub paint: Option<PaintJob>,
+}
+
+/// Dégradé d'un remplissage en perspective, évalué par pixel sur la couverture de la forme
+/// (`paint.wgsl`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PaintJob {
+    /// Lignes de la matrice projective 3×3 : centre d'un pixel de la zone → espace du pinceau.
+    pub matrix: [[f32; 3]; 3],
+    /// 0 : linéaire, 1 : radial.
+    pub kind: u32,
+    /// 0 : Pad, 1 : Repeat, 2 : Reflect.
+    pub extend: u32,
+    /// Linéaire : début (x, y), fin (x, y) ; radial : centre (x, y), rayon.
+    pub a: [f32; 4],
+    /// (position, couleur sRGB prémultipliée).
+    pub stops: Vec<(f32, [f32; 4])>,
+}
+
+impl Offscreen {
+    /// Image vide de la taille de la zone : la texture calculée la remplace au rendu
+    /// (`override_image`).
+    pub(crate) fn placeholder(width: u32, height: u32) -> peniko::ImageData {
+        peniko::ImageData {
+            data: peniko::Blob::new(std::sync::Arc::new(Vec::<u8>::new())),
+            format: peniko::ImageFormat::Rgba8,
+            alpha_type: peniko::ImageAlphaType::Alpha,
+            width,
+            height,
+        }
+    }
 }
 
 impl std::fmt::Debug for Offscreen {
@@ -247,9 +435,7 @@ impl std::fmt::Debug for Frame {
 
 /// Écarts types (x, y) en pixels de sortie des flous gaussiens du calque : flous successifs
 /// combinés (σ² additifs), mis à l'échelle du calque.
-fn blur_sigma(layer: &Layer, t: f64, tempo: Option<&Tempo>, affine: Affine) -> (f64, f64) {
-    let c = affine.as_coeffs();
-    let scale = (c[0] * c[3] - c[1] * c[2]).abs().sqrt();
+fn blur_sigma(layer: &Layer, t: f64, tempo: Option<&Tempo>, scale: f64) -> (f64, f64) {
     let (mut vx, mut vy) = (0.0, 0.0);
     for e in &layer.effects {
         let Effect::GaussianBlur {
@@ -272,28 +458,33 @@ fn blur_sigma(layer: &Layer, t: f64, tempo: Option<&Tempo>, affine: Affine) -> (
     (f64::sqrt(vx), f64::sqrt(vy))
 }
 
-/// Prépare le rendu hors écran d'un calque flouté ; `None` s'il est vide ou hors champ.
+/// Prépare le rendu hors écran d'un calque flouté ; `None` s'il est vide ou hors champ. La zone
+/// est dans le repère du canevas (la sortie, ou le plan d'un calque 3D englobant si
+/// `projective`).
 #[allow(clippy::too_many_arguments, reason = "contexte de rendu d'une comp")]
 fn offscreen_layer(
-    project: &Project,
-    comp: &Composition,
+    cx: &CompCtx<'_>,
     layer: &Layer,
-    t: f64,
     local_t: f64,
     ctx: &mut TextCtx<'_>,
-    affine: Affine,
-    base: Affine,
-    depth: u32,
+    space: Space,
+    local: Option<Rect>,
     sigma: (f64, f64),
+    projective: bool,
 ) -> Option<Offscreen> {
-    let local = layer_bounds(project, comp, layer, t, ctx.fonts)?;
-    // Zone : boîte du calque en sortie, élargie de 3σ, limitée à la sortie élargie de 3σ (un
-    // contenu juste hors champ déborde dans l'image en se floutant).
+    let local = local?;
+    // Zone : boîte du calque élargie de 3σ, limitée à la sortie (ou à la comp dans un plan
+    // projeté) élargie de 3σ : un contenu juste hors champ déborde dans l'image en se floutant.
     let (mx, my) = (3.0 * sigma.0 + 2.0, 3.0 * sigma.1 + 2.0);
-    let zone = affine
-        .transform_rect_bbox(local)
+    let limit = if projective {
+        cx.base.transform_rect_bbox(cx.bounds)
+    } else {
+        ctx.out
+    };
+    let zone = space
+        .bbox(local, cx.base)?
         .inflate(mx, my)
-        .intersect(ctx.out.inflate(mx, my));
+        .intersect(limit.inflate(mx, my));
     if zone.width() < 1.0 || zone.height() < 1.0 {
         return None;
     }
@@ -301,29 +492,11 @@ fn offscreen_layer(
     let (width, height) = ((zone.x1.ceil() - x0) as u32, (zone.y1.ceil() - y0) as u32);
     let shift = Affine::translate((-x0, -y0));
     let mut sub = Scene::new();
-    let tempo = comp.tempo.as_ref();
-    draw_layer(
-        project,
-        comp,
-        layer,
-        local_t,
-        &mut sub,
-        ctx,
-        shift * affine,
-        depth,
-    );
-    if layer.masks.iter().any(|m| m.mode != MaskMode::None) {
-        let bounds = shift * base;
-        apply_masks(
-            &mut sub,
-            &layer.masks,
-            local_t,
-            tempo,
-            shift * affine,
-            bounds,
-            &comp_rect(comp),
-        );
-    }
+    let shifted = match space {
+        Space::Flat(a) => Space::Flat(shift * a),
+        p @ Space::Projected(_) => p,
+    };
+    draw_in_space(cx, layer, local_t, shifted, shift * cx.base, &mut sub, ctx);
     Some(Offscreen {
         scene: sub,
         x: x0 as i32,
@@ -331,14 +504,8 @@ fn offscreen_layer(
         width,
         height,
         sigma,
-        image: peniko::ImageData {
-            // Contenu vide : la texture floutée le remplace au rendu (`override_image`).
-            data: peniko::Blob::new(std::sync::Arc::new(Vec::<u8>::new())),
-            format: peniko::ImageFormat::Rgba8,
-            alpha_type: peniko::ImageAlphaType::Alpha,
-            width,
-            height,
-        },
+        image: Offscreen::placeholder(width, height),
+        paint: None,
     })
 }
 

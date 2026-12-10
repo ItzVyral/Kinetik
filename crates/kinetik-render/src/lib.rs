@@ -7,13 +7,14 @@ mod canvas;
 pub mod gpu;
 pub mod image;
 mod offscreen;
+mod project;
 pub mod scene;
 mod text;
 pub mod turbulence;
 
 pub use gpu::{GpuError, GpuRenderer};
 pub use image::{Image, max_abs_diff, ssim};
-pub use scene::{Frame, Offscreen, build_scene, layer_bounds, to_peniko};
+pub use scene::{Frame, Offscreen, PaintJob, build_scene, layer_bounds, to_peniko};
 pub use vello::kurbo;
 /// wgpu tel que l'utilise Vello (même version que celle d'eframe/egui-wgpu).
 pub use vello::wgpu;
