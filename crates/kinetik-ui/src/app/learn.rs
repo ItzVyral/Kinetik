@@ -126,7 +126,7 @@ pub fn panel(ui: &mut egui::Ui, s: &mut State) {
          aimante.",
     );
     if ui
-        .add_enabled(has_music, egui::Button::new("🥁 Détecter le tempo"))
+        .add_enabled(has_music, egui::Button::new("Détecter le tempo"))
         .clicked()
     {
         s.request(Action::DetectTempo);
@@ -138,7 +138,7 @@ pub fn panel(ui: &mut egui::Ui, s: &mut State) {
         "Tapez vos paroles : chaque mot apparaît sur un temps, à partir de la tête de lecture.",
     );
     ui.horizontal_wrapped(|ui| {
-        if ui.button("✍ Mots sur le tempo…").clicked() {
+        if ui.button("Mots sur le tempo…").clicked() {
             s.words = Some(WordsForm::default());
         }
         if ui
