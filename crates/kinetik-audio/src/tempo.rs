@@ -106,16 +106,19 @@ pub fn coarse_bpm(flux: &[f32]) -> f64 {
     b
 }
 
-/// Somme du flux sur la grille `(bpm, phase)` jusqu'à `end` secondes.
+/// Flux **moyen** sur les temps de la grille `(bpm, phase)` jusqu'à `end` secondes. Une somme
+/// favoriserait les tempos rapides (plus de temps sur la piste, ~1 % par BPM à 144), biais qui
+/// compte depuis que la recherche fine couvre plusieurs BPM.
 fn grid_score(flux: &[f32], bpm: f64, phase: f64, end: f64) -> f64 {
     let period = 60.0 / bpm;
     let mut t = phase;
-    let mut s = 0.0;
+    let (mut s, mut n) = (0.0, 0u32);
     while t < end {
         s += flux_at(flux, t);
+        n += 1;
         t += period;
     }
-    s
+    if n == 0 { 0.0 } else { s / f64::from(n) }
 }
 
 /// Demi-largeur (BPM) de la recherche fine autour du tempo grossier. L'autocorrélation est
@@ -551,6 +554,22 @@ mod tests {
         assert_eq!(a.grid.bar_beat(0.37 + 60.0 / 117.0 + 0.01).1, 1);
         assert!(a.median_abs_offset() < 0.003);
         assert!(!a.checks.is_empty());
+    }
+
+    #[test]
+    fn grid_score_is_unbiased_by_tempo() {
+        // Flux uniforme : aucun tempo ne doit l'emporter (une somme croîtrait avec le BPM).
+        let flux = vec![1.0f32; 12_000];
+        let end = flux.len() as f64 * HOP;
+        let (slow, fast) = (
+            grid_score(&flux, 142.0, 0.1, end),
+            grid_score(&flux, 146.0, 0.1, end),
+        );
+        assert!(
+            (slow - 1.0).abs() < 1e-9 && (fast - 1.0).abs() < 1e-9,
+            "{slow} {fast}"
+        );
+        assert_eq!(grid_score(&flux, 120.0, end + 1.0, end), 0.0);
     }
 
     #[test]
