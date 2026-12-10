@@ -1758,11 +1758,16 @@ fn draw_layer(
                 } else {
                     scene.push_clip_layer(affine, &comp_rect(inner));
                 }
-                // Précomp : son contenu reçoit le décalage de motion blur du calque.
+                // Précomp : son contenu reçoit le décalage de motion blur du calque, et le
+                // remappage temporel s'il existe.
+                let content_t = match &layer.time_remap {
+                    Some(_) => kinetik_anim::content_time(layer, local_t - delta, tempo),
+                    None => local_t - delta,
+                };
                 build_comp(
                     project,
                     inner,
-                    local_t - delta,
+                    content_t,
                     delta,
                     scene,
                     ctx,
@@ -1774,7 +1779,8 @@ fn draw_layer(
         }
         LayerKind::Footage(asset) => {
             // Image en pixels du média, coin haut gauche à l'origine du calque (comme AE).
-            if let Some(image) = ctx.footage.and_then(|f| f.frame(asset, local_t)) {
+            let media_t = kinetik_anim::content_time(layer, local_t, tempo);
+            if let Some(image) = ctx.footage.and_then(|f| f.frame(asset, media_t)) {
                 scene.draw_image(&image, affine);
             }
         }
