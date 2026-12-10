@@ -13,7 +13,8 @@ Cible principale : **Arch Linux** (Wayland et X11, rendu Vulkan).
 
 ### Le plus simple : l'AppImage
 
-Un seul fichier, rien à compiler. Il faut un pilote Vulkan (`vulkan-radeon`, `vulkan-intel` ou
+Un seul fichier, rien à compiler : à télécharger sur la
+[page des versions](https://github.com/ItzVyral/Kinetik/releases/latest). Il faut un pilote Vulkan (`vulkan-radeon`, `vulkan-intel` ou
 `nvidia-utils`), `fuse2`, et `ffmpeg` pour exporter des vidéos.
 
 ```bash
