@@ -2033,6 +2033,7 @@ mod tests {
                 path: "v.mp4".into(),
                 sha256: None,
                 size: Some((1920, 1080)),
+                ..Default::default()
             },
         );
         let mut fonts = FontDb::bundled_only().unwrap();

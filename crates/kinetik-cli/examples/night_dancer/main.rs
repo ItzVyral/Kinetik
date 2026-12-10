@@ -142,6 +142,7 @@ fn main() {
             path: "night-dancer.m4a".into(),
             sha256: None,
             size: None,
+            ..Default::default()
         },
     );
     project.comps.insert("main".into(), main);

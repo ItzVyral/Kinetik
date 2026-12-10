@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Média référencé par le projet (chemin relatif + empreinte pour la relocalisation).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Asset {
     pub path: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -14,6 +14,13 @@ pub struct Asset {
     /// caches et la sélection. Absente : taille de la comp.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<(u32, u32)>,
+    /// Durée d'une vidéo (s) ; absente pour une image fixe ou un son.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration: Option<f64>,
+    /// Points d'entrée et de sortie posés dans la bibliothèque (s du média) : la partie du clip
+    /// utilisée quand on le glisse dans une composition.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub marks: Option<(f64, f64)>,
 }
 
 /// Projet Kinetik. Les maps sont ordonnées (`BTreeMap`) pour une écriture déterministe.

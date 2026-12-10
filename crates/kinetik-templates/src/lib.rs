@@ -991,6 +991,7 @@ pub fn generate(req: &Request, fonts: &mut FontDb) -> Project {
                 path: path.clone(),
                 sha256: None,
                 size: None,
+                ..Default::default()
             },
         );
         comp.audio = Some(CompAudio {
