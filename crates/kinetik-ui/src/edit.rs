@@ -253,6 +253,41 @@ pub fn null_layer(comp: &Composition) -> Layer {
     Layer::new("Nul", LayerKind::Null).with_transform(Transform::at(DVec2::new(w / 2.0, h / 2.0)))
 }
 
+/// Calque d'effets (Ctrl+Alt+Y, comme AE) : ses effets s'appliquent à tout ce qui est dessous.
+pub fn adjustment_layer() -> Layer {
+    Layer::new("Calque d'effets", LayerKind::Adjustment)
+}
+
+/// Effets proposés dans le menu Effet : (nom affiché, effet par défaut en RON).
+pub const EFFECTS: [(&str, &str); 12] = [
+    ("Flou gaussien", "GaussianBlur(blurriness: 10.0)"),
+    ("Flou directionnel", "DirectionalBlur(length: 20.0)"),
+    ("Lueur", "Glow()"),
+    ("Ombre portée", "DropShadow(distance: 12.0, softness: 10.0)"),
+    ("Remplir", "Fill(color: \"#FF7300\")"),
+    ("Teinte", "Tint()"),
+    (
+        "Dégradé",
+        "GradientRamp(start: (0.0, 0.0), end: (0.0, 500.0))",
+    ),
+    ("Déplacement turbulent", "TurbulentDisplace()"),
+    ("Écho", "Echo(count: 3.0, decay: 0.6)"),
+    ("Balayage linéaire", "LinearWipe(completion: 0.0)"),
+    (
+        "Balayage radial",
+        "RadialWipe(completion: 0.0, center: (0.0, 0.0))",
+    ),
+    (
+        "Glissière (contrôle d'expression)",
+        "SliderControl(name: \"Glissière\", value: 0.0)",
+    ),
+];
+
+/// Effet par défaut décrit en RON (cf. [`EFFECTS`]).
+pub fn new_effect(ron_src: &str) -> Option<kinetik_core::Effect> {
+    ron::from_str(ron_src).ok()
+}
+
 /// Presets de texte disponibles : (nom affiché, identifiant RON).
 pub const PRESETS: [(&str, &str); 11] = [
     ("Rise", "Rise"),
@@ -657,6 +692,27 @@ mod tests {
                 ("Dela Gothic One".to_owned(), 1),
             ]
         );
+    }
+
+    #[test]
+    fn every_menu_effect_parses_and_is_editable() {
+        let mut l = adjustment_layer();
+        for (label, src) in EFFECTS {
+            let e = new_effect(src).unwrap_or_else(|| panic!("{label} : {src}"));
+            l.effects.push(e);
+        }
+        // Chaque paramètre listé est lisible et modifiable (timeline, keyframes).
+        let ids = crate::props::prop_ids(&l);
+        let effect_ids: Vec<_> = ids
+            .iter()
+            .filter(|id| matches!(id, PropId::Effect { .. }))
+            .collect();
+        assert!(effect_ids.len() >= 20, "{}", effect_ids.len());
+        for id in effect_ids {
+            let p = prop_mut(&mut l, id).unwrap_or_else(|| panic!("{id:?}"));
+            let v = p.components_at(0.0, None);
+            p.set_components(0.0, &v, None);
+        }
     }
 
     #[test]
