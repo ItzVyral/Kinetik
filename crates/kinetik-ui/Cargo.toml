@@ -20,6 +20,7 @@ kinetik-core.workspace = true
 kinetik-anim.workspace = true
 kinetik-render.workspace = true
 kinetik-text.workspace = true
+kinetik-templates.workspace = true
 kinetik-io.workspace = true
 kinetik-audio.workspace = true
 kinetik-export.workspace = true

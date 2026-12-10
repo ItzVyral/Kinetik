@@ -71,12 +71,18 @@ impl Default for Document {
 
 impl Document {
     pub fn new(project: Project, path: Option<PathBuf>) -> Self {
-        let comp_id = project
-            .comps
-            .keys()
-            .next()
-            .cloned()
-            .unwrap_or_else(|| "main".into());
+        // La comp principale si elle existe (les précomps « fin », « ligne-1 »… viennent avant
+        // dans l'ordre alphabétique).
+        let comp_id = if project.comps.contains_key("main") {
+            "main".into()
+        } else {
+            project
+                .comps
+                .keys()
+                .next()
+                .cloned()
+                .unwrap_or_else(|| "main".into())
+        };
         Self {
             project,
             path,

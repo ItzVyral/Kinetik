@@ -2,6 +2,7 @@
 //! ancrables (`08-interface-et-raccourcis.md` §1).
 
 mod actions;
+mod assistant;
 mod audio;
 pub mod export;
 mod frames;
@@ -93,6 +94,8 @@ pub struct State {
     clipboard: Vec<CopiedKey>,
     palette: Option<(String, usize)>,
     pub comp_settings: bool,
+    /// Assistant paroles → animation (ouvert si présent).
+    pub assistant: Option<assistant::Form>,
     status: Option<(String, Instant)>,
     export: Option<export::ExportJob>,
     autosave: Autosave,
@@ -182,6 +185,7 @@ impl State {
             clipboard: Vec::new(),
             palette: None,
             comp_settings: false,
+            assistant: None,
             status: None,
             export: None,
             autosave: Autosave::new(Autosave::default_dir()),
@@ -197,7 +201,7 @@ impl State {
     }
 
     /// Après ouverture : identifiants de calques, musique.
-    fn document_loaded(&mut self) {
+    pub(crate) fn document_loaded(&mut self) {
         for comp in self.doc.project.comps.values_mut() {
             let mut next = comp.next_layer_id().0;
             for l in &mut comp.layers {
@@ -675,6 +679,7 @@ impl eframe::App for KinetikApp {
                     .show_inside(ui, &mut Panels { state: s });
             });
         panels::windows(&ctx, s);
+        assistant::window(&ctx, s);
         palette_window(&ctx, s);
         while let Some(a) = (!s.pending.is_empty()).then(|| s.pending.remove(0)) {
             s.run(a, &ctx);
@@ -715,6 +720,7 @@ fn menus(ui: &mut egui::Ui, s: &mut State, dock: &mut DockState<Tab>) {
             ui.separator();
             menu_item(ui, s, Action::ImportAudio);
             menu_item(ui, s, Action::ImportSvg);
+            menu_item(ui, s, Action::Assistant);
             menu_item(ui, s, Action::Export);
         });
         ui.menu_button("Édition", |ui| {
@@ -1287,6 +1293,7 @@ impl State {
                 }
             }
             Action::CompSettings => self.comp_settings = true,
+            Action::Assistant => self.assistant = Some(assistant::Form::default()),
             Action::Undo => {
                 if self.doc.undo() {
                     self.load_music();
