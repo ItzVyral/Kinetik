@@ -202,6 +202,20 @@ Docs : `docs/engine/audio-sync.md`
 - [ ] Simulations simples : ressorts, rebonds, physique 2D, fumée stylisée.
 **Acceptation :** des pétales qui éclatent sur chaque kick du drop, derrière Marin détourée.
 
+## Phase 20 — Expressions, timeline et performance
+- [ ] ⭐ Mode montage : timeline de coupe multipiste (ripple, roll, slip, slide, lame) en plus de la timeline de calques.
+- [ ] ⭐ Cache disque des images rendues, persistant entre les sessions.
+- [ ] Éditeur d'expressions avec autocomplétion, erreurs en direct et aide ; sliders et contrôles d'expression.
+- [ ] API de scripts pour automatiser l'interface (type ExtendScript) ; plugins tiers (effets, importeurs, exporteurs).
+- [ ] Nœuds visuels optionnels pour les animations procédurales.
+- [ ] Précomposition d'un groupe de calques et édition sur place ; graphes de keyframes superposés ; copier-coller de courbes.
+- [ ] Presets d'easing nommés et bibliothèque de courbes ; marqueurs de comp et de calque commentés.
+- [ ] Historique visuel des versions, comparaison avant/après, mode présentation plein écran.
+- [ ] Raccourcis et espaces de travail personnalisables, thème clair, accessibilité.
+- [ ] Lecture temps réel garantie (proxys + résolution adaptative), regroupement des rendus hors écran de Vello.
+- [ ] Rendu en arrière-plan, file sur plusieurs projets, rendu distribué.
+**Acceptation :** l'edit 16:9 « her » se lit en temps réel en Demie, et se réexporte en moins de 30 s grâce au cache.
+
 ---
 
 ## Journal des décisions
