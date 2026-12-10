@@ -3,12 +3,14 @@
 //! ```text
 //! kinetik-cli render projet.kinetik --frame 2.5 -o image.png
 //! kinetik-cli render projet.kinetik -o video.mp4
+//! kinetik-cli render projet.kinetik --alpha -o incrustation.mov   # ProRes 4444 + alpha
+//! kinetik-cli render projet.kinetik --depth 16 -o rendu/img_####.png
 //! kinetik-cli info projet.kinetik
 //! ```
 
 use clap::{Parser, Subcommand};
 use kinetik_core::{Composition, Project};
-use kinetik_export::{FfmpegEncoder, H264Settings, write_png};
+use kinetik_export::{Codec, FfmpegEncoder, VideoSettings, write_png, write_png16};
 use kinetik_render::Renderer;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -27,11 +29,13 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Cmd {
-    /// Rend une image (.png) ou une vidéo (.mp4) d'une composition.
+    /// Rend une image (.png), une séquence (.png avec des #) ou une vidéo (.mp4 H.264,
+    /// .mov ProRes 4444, .webm VP9, .gif) d'une composition.
     Render {
         /// Projet .kinetik.
         project: PathBuf,
-        /// Fichier de sortie : .png (une image) ou .mp4 (toute la composition).
+        /// Fichier de sortie : .png (une image ; avec des # : une séquence, `img_####.png`),
+        /// .mp4, .mov, .webm ou .gif (toute la composition).
         #[arg(short, long)]
         output: PathBuf,
         /// Composition à rendre (par défaut : la seule du projet, sinon « main »).
@@ -52,6 +56,12 @@ enum Cmd {
         /// Vidéo muette même si la composition a une piste audio.
         #[arg(long)]
         no_audio: bool,
+        /// Fond transparent (RVB + alpha) : .mov, .webm, .gif et .png.
+        #[arg(long)]
+        alpha: bool,
+        /// Profondeur des séquences PNG (8 ou 16 bits).
+        #[arg(long, default_value_t = 8)]
+        depth: u8,
     },
     /// Affiche les compositions d'un projet.
     Info { project: PathBuf },
@@ -167,6 +177,8 @@ struct RenderOptions<'a> {
     system_fonts: bool,
     strict_glyphs: bool,
     audio: bool,
+    alpha: bool,
+    depth: u8,
     /// Dossier du projet : base des chemins d'assets relatifs.
     project_dir: &'a Path,
 }
@@ -226,57 +238,113 @@ fn render_output(
     output: &Path,
     opts: &RenderOptions<'_>,
 ) -> Result<()> {
-    let (frame, crf) = (opts.frame, opts.crf);
-    match extension(output).as_str() {
-        "png" => {
-            let t = frame.unwrap_or(0.0);
-            let img = renderer.render(project, id, t).map_err(|e| e.to_string())?;
-            write_png(output, &img).map_err(|e| e.to_string())?;
-            eprintln!(
-                "{} : « {id} » à t = {t} s ({}×{})",
-                output.display(),
-                img.width,
-                img.height
-            );
-            Ok(())
-        }
-        "mp4" => {
-            if frame.is_some() {
-                return Err("--frame ne s'utilise qu'avec une sortie .png".into());
-            }
-            let (w, h) = c.size;
-            let mut settings = H264Settings::new(w, h, c.fps);
-            settings.crf = crf;
-            if opts.audio {
-                settings.audio = audio_track(project, c, opts.project_dir)?;
-            }
-            let mut enc = FfmpegEncoder::spawn(output, settings).map_err(|e| e.to_string())?;
-            let count = c.frame_count();
-            let start = Instant::now();
-            for n in 0..count {
-                // Temps exact de l'image n (pas d'accumulation d'erreurs).
-                let t = c.fps.frame_to_time(n);
-                let img = renderer.render(project, id, t).map_err(|e| e.to_string())?;
-                enc.write_frame(&img).map_err(|e| e.to_string())?;
-                if n % 30 == 29 || n + 1 == count {
-                    eprint!("\rimage {}/{count}", n + 1);
-                }
-            }
-            let frames = enc.finish().map_err(|e| e.to_string())?;
-            let secs = start.elapsed().as_secs_f64();
-            eprintln!(
-                "\r{} : {frames} images {w}×{h} à {:.3} img/s en {secs:.1} s ({:.1} img/s, GPU {})",
-                output.display(),
-                c.fps.fps(),
-                frames as f64 / secs.max(1e-9),
-                renderer.adapter_name()
-            );
-            Ok(())
-        }
-        other => Err(format!(
-            "format de sortie non pris en charge : « .{other} » (attendu .png ou .mp4)"
-        )),
+    let frame = opts.frame;
+    let ext = extension(output);
+    let codec = Codec::from_extension(&ext);
+    if opts.alpha && !(ext == "png" || codec.is_some_and(Codec::has_alpha)) {
+        return Err(format!(
+            "--alpha : « .{ext} » ne garde pas la transparence (.mov, .webm, .gif ou .png)"
+        ));
     }
+    // Fond transparent : la couleur de fond de la comp n'est pas rendue (RVB + alpha d'AE).
+    let transparent;
+    let project = if opts.alpha {
+        let mut p = project.clone();
+        if let Some(comp) = p.comps.get_mut(id) {
+            comp.bg.a = 0.0;
+        }
+        transparent = p;
+        &transparent
+    } else {
+        project
+    };
+    let sequence = kinetik_export::sequence_path(output, 0).is_some();
+    if ext == "png" && !sequence {
+        if opts.depth == 16 {
+            return Err("--depth 16 : séquences PNG seulement (nom avec des #)".into());
+        }
+        let t = frame.unwrap_or(0.0);
+        let img = renderer.render(project, id, t).map_err(|e| e.to_string())?;
+        write_png(output, &img).map_err(|e| e.to_string())?;
+        eprintln!(
+            "{} : « {id} » à t = {t} s ({}×{})",
+            output.display(),
+            img.width,
+            img.height
+        );
+        return Ok(());
+    }
+    if frame.is_some() {
+        return Err("--frame ne s'utilise qu'avec une image .png".into());
+    }
+    let (w, h) = c.size;
+    let count = c.frame_count();
+    let start = Instant::now();
+    let progress = |n: i64| {
+        if n % 30 == 29 || n + 1 == count {
+            eprint!("\rimage {}/{count}", n + 1);
+        }
+    };
+    let gpu = renderer.adapter_name().to_owned();
+    let done = |what: String| {
+        let secs = start.elapsed().as_secs_f64();
+        eprintln!(
+            "\r{what} {w}×{h} à {:.3} img/s en {secs:.1} s ({:.1} img/s, GPU {})",
+            c.fps.fps(),
+            count as f64 / secs.max(1e-9),
+            gpu
+        );
+    };
+    if ext == "png" {
+        if !matches!(opts.depth, 8 | 16) {
+            return Err(format!("--depth {} : 8 ou 16 attendu", opts.depth));
+        }
+        if let Some(dir) = output.parent().filter(|d| !d.as_os_str().is_empty()) {
+            std::fs::create_dir_all(dir).map_err(|e| format!("{} : {e}", dir.display()))?;
+        }
+        for n in 0..count {
+            let t = c.fps.frame_to_time(n);
+            let img = renderer.render(project, id, t).map_err(|e| e.to_string())?;
+            let path = kinetik_export::sequence_path(output, n.unsigned_abs())
+                .unwrap_or_else(|| output.into());
+            if opts.depth == 16 {
+                write_png16(&path, &img)
+            } else {
+                write_png(&path, &img)
+            }
+            .map_err(|e| e.to_string())?;
+            progress(n);
+        }
+        done(format!(
+            "{} : {count} PNG {} bits",
+            output.display(),
+            opts.depth
+        ));
+        return Ok(());
+    }
+    let Some(codec) = codec else {
+        return Err(format!(
+            "format de sortie non pris en charge : « .{ext} » \
+             (attendu .png, .mp4, .mov, .webm ou .gif)"
+        ));
+    };
+    let mut settings = VideoSettings::new(w, h, c.fps);
+    settings.codec = codec;
+    settings.crf = opts.crf;
+    if opts.audio && codec != Codec::Gif {
+        settings.audio = audio_track(project, c, opts.project_dir)?;
+    }
+    let mut enc = FfmpegEncoder::spawn(output, settings).map_err(|e| e.to_string())?;
+    for n in 0..count {
+        // Temps exact de l'image n (pas d'accumulation d'erreurs).
+        let t = c.fps.frame_to_time(n);
+        let img = renderer.render(project, id, t).map_err(|e| e.to_string())?;
+        enc.write_frame(&img).map_err(|e| e.to_string())?;
+        progress(n);
+    }
+    let frames = enc.finish().map_err(|e| e.to_string())?;
+    done(format!("{} : {frames} images", output.display()));
+    Ok(())
 }
 
 fn info(project_path: &Path) -> Result<()> {
@@ -603,6 +671,8 @@ fn main() -> ExitCode {
             no_system_fonts,
             strict_glyphs,
             no_audio,
+            alpha,
+            depth,
         } => render(
             project,
             output,
@@ -613,6 +683,8 @@ fn main() -> ExitCode {
                 system_fonts: !no_system_fonts,
                 strict_glyphs: *strict_glyphs,
                 audio: !no_audio,
+                alpha: *alpha,
+                depth: *depth,
                 project_dir: project.parent().unwrap_or(Path::new(".")),
             },
         ),

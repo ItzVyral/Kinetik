@@ -2039,6 +2039,7 @@ dependencies = [
  "kinetik-render",
  "kinetik-templates",
  "kinetik-text",
+ "png",
  "ron",
  "skrifa 0.50.0",
 ]

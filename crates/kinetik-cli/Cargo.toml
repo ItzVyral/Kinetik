@@ -26,6 +26,7 @@ kinetik-text.workspace = true
 workspace = true
 
 [dev-dependencies]
+png.workspace = true
 kinetik-anim.workspace = true
 ron.workspace = true
 skrifa.workspace = true
