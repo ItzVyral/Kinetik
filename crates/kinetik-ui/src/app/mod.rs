@@ -13,6 +13,7 @@ mod ops;
 mod panels;
 mod segment;
 mod theme;
+mod thumbs;
 mod timeline;
 mod viewer;
 mod workspace;
@@ -119,6 +120,8 @@ pub struct State {
     pub words: Option<learn::WordsForm>,
     /// Calque en cours de renommage (Entrée) et nom saisi.
     pub rename: Option<(usize, String)>,
+    /// Vignettes et formes d'onde des clips.
+    pub thumbs: thumbs::Thumbs,
     /// Détourage (ou téléchargement du modèle) en cours.
     pub segment: Option<segment::Job>,
     /// Fenêtre « modèle de détourage absent ».
@@ -225,6 +228,7 @@ impl State {
             workspace: None,
             segment: None,
             segment_prompt: false,
+            thumbs: thumbs::Thumbs::default(),
             status: None,
             queue: export::RenderQueue::default(),
             autosave: Autosave::new(Autosave::default_dir()),
@@ -1202,7 +1206,10 @@ fn palette_window(ctx: &egui::Context, s: &mut State) {
 
 impl State {
     /// Événements de fond : musique, analyse, export, sauvegarde automatique.
-    fn poll(&mut self, _ctx: &egui::Context) {
+    fn poll(&mut self, ctx: &egui::Context) {
+        if self.thumbs.poll(ctx) {
+            ctx.request_repaint();
+        }
         if let Some(m) = self.music.as_mut() {
             m.poll();
             if let Some(a) = m.analysis() {
@@ -1553,6 +1560,17 @@ impl State {
         self.doc.comp_id = id;
         self.doc.selection.clear();
         self.comp_settings = true;
+    }
+
+    /// Chemin absolu du média de l'asset `id` (relatif au dossier du projet).
+    pub fn media_path(&self, id: &str) -> Option<PathBuf> {
+        let a = self.doc.project.assets.get(id)?;
+        let p = PathBuf::from(&a.path);
+        Some(if p.is_relative() {
+            self.project_dir().join(p)
+        } else {
+            p
+        })
     }
 
     /// Fils de pré-rendu actifs (0 avant la première lecture).

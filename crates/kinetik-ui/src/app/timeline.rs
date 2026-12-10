@@ -17,6 +17,8 @@ const LEFT: f32 = 340.0;
 const RULER_H: f32 = 30.0;
 const WAVE_H: f32 = 46.0;
 const LAYER_H: f32 = 22.0;
+/// Ligne d'un clip vidéo : vignettes et forme d'onde de son audio.
+const CLIP_H: f32 = 48.0;
 const PROP_H: f32 = 20.0;
 /// En-têtes de colonnes au-dessus des calques (AE).
 const COLS_H: f32 = 18.0;
@@ -33,6 +35,8 @@ pub struct TimelineState {
     /// Propriétés affichées seules (P, S, R, T, A, U) par calque.
     pub filter: HashMap<LayerId, Vec<PropId>>,
     pub show_waveform: bool,
+    /// Vignettes et forme d'onde des clips vidéo.
+    pub thumbnails: bool,
     pub graph: bool,
     /// Temps sous le curseur au clic droit sur la règle.
     menu_time: f64,
@@ -48,6 +52,7 @@ impl Default for TimelineState {
             expanded: BTreeSet::new(),
             filter: HashMap::new(),
             show_waveform: true,
+            thumbnails: true,
             graph: false,
             menu_time: 0.0,
             drag: None,
@@ -109,7 +114,8 @@ enum BarPart {
 /// Ligne affichée.
 #[derive(Debug, Clone)]
 enum Line {
-    Layer(usize),
+    /// Calque, et vrai pour un clip affiché avec ses vignettes (ligne haute).
+    Layer(usize, bool),
     Header {
         label: String,
         depth: usize,
@@ -124,7 +130,8 @@ enum Line {
 fn lines(s: &State, comp: &Composition) -> Vec<Line> {
     let mut out = Vec::new();
     for (i, l) in comp.layers.iter().enumerate() {
-        out.push(Line::Layer(i));
+        let tall = s.timeline.thumbnails && matches!(l.kind, kinetik_core::LayerKind::Footage(_));
+        out.push(Line::Layer(i, tall));
         let Some(id) = l.id else { continue };
         if !s.timeline.expanded.contains(&id) {
             continue;
@@ -161,7 +168,8 @@ fn lines(s: &State, comp: &Composition) -> Vec<Line> {
 
 fn line_height(l: &Line) -> f32 {
     match l {
-        Line::Layer(_) => LAYER_H,
+        Line::Layer(_, false) => LAYER_H,
+        Line::Layer(_, true) => CLIP_H,
         _ => PROP_H,
     }
 }
@@ -423,7 +431,7 @@ pub fn ui(ui: &mut egui::Ui, s: &mut State) {
             &all,
             left_rows,
             s.timeline.row_scroll,
-            |l| matches!(l, Line::Layer(i) if i == child),
+            |l| matches!(l, Line::Layer(i, _) if i == child),
         );
         if let Some(y) = y {
             ui.painter().line_segment(
@@ -672,7 +680,7 @@ fn rows(
             )
         });
         match line {
-            Line::Layer(i) => {
+            Line::Layer(i, _) => {
                 let selected = s.doc.selection.layers.contains(i);
                 let fill = if selected {
                     Color32::from_rgb(0x34, 0x3B, 0x4A)
@@ -837,7 +845,7 @@ fn drop_pick_whip(
     let mut y = left.top() - s.timeline.row_scroll;
     for line in all {
         let h = line_height(line);
-        if let Line::Layer(j) = line
+        if let Line::Layer(j, _) = line
             && p.y >= y
             && p.y < y + h
             && *j != child
@@ -851,6 +859,69 @@ fn drop_pick_whip(
             return;
         }
         y += h;
+    }
+}
+
+/// Vignettes du clip (au bon instant du média pour chaque position) et forme d'onde de son
+/// audio, dans la barre du calque.
+fn clip_strip(
+    s: &mut State,
+    p: &egui::Painter,
+    l: &kinetik_core::Layer,
+    path: &std::path::Path,
+    bar: Rect,
+    sc: Scale,
+    tempo: Option<&kinetik_core::Tempo>,
+) {
+    let wave_h = 10.0;
+    let thumbs_rect = Rect::from_min_max(bar.min, Pos2::new(bar.max.x, bar.max.y - wave_h));
+    let clip = p.with_clip_rect(bar.intersect(p.clip_rect()));
+    if let Some(strip) = s.thumbs.strip(path) {
+        let tw = strip.width();
+        if tw > 1.0 {
+            let th = thumbs_rect.height();
+            let w = tw * th / super::thumbs::THUMB_H as f32;
+            let left = clip.clip_rect().left().max(thumbs_rect.left());
+            let mut x = thumbs_rect.left() + ((left - thumbs_rect.left()) / w).floor() * w;
+            while x < thumbs_rect.right().min(clip.clip_rect().right()) {
+                let media_t = l.local_time(sc.t(x + w / 2.0), tempo);
+                if let Some(tex) = strip.at(media_t) {
+                    clip.image(
+                        tex.id(),
+                        Rect::from_min_size(Pos2::new(x, thumbs_rect.top()), Vec2::new(w, th)),
+                        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                        Color32::from_white_alpha(230),
+                    );
+                }
+                x += w;
+            }
+        }
+    }
+    if let Some(wave) = s.thumbs.wave(path) {
+        let r = Rect::from_min_max(Pos2::new(bar.min.x, bar.max.y - wave_h), bar.max);
+        let visible = r.intersect(clip.clip_rect());
+        if visible.width() >= 1.0 {
+            clip.rect_filled(visible, 0.0, Color32::from_black_alpha(140));
+            let cols = visible.width() as usize;
+            let (t0, t1) = (
+                l.local_time(sc.t(visible.left()), tempo),
+                l.local_time(sc.t(visible.right()), tempo),
+            );
+            let cy = r.center().y;
+            // Normalisée sur le pic du clip : un dialogue à −30 dB reste lisible.
+            let peak = wave.levels.last().map_or(1.0, |l| {
+                l.iter().fold(1e-3f32, |m, &(lo, hi)| m.max(hi).max(-lo))
+            });
+            for (k, (lo, hi)) in wave.peaks(t0, t1, cols).into_iter().enumerate() {
+                let x = visible.left() + k as f32 + 0.5;
+                let a = (hi.max(-lo) / peak).clamp(0.0, 1.0) * wave_h * 0.5;
+                clip.vline(
+                    x,
+                    (cy - a)..=(cy + a),
+                    Stroke::new(1.0, Color32::from_rgb(120, 220, 170)),
+                );
+            }
+        }
     }
 }
 
@@ -880,6 +951,13 @@ fn layer_bar(
         2.0,
         color.gamma_multiply(if selected { 0.75 } else { 0.45 }),
     );
+    if let kinetik_core::LayerKind::Footage(asset) = &l.kind
+        && s.timeline.thumbnails
+        && bar.height() > 30.0
+        && let Some(path) = s.media_path(asset)
+    {
+        clip_strip(s, &p, l, &path, bar, sc, tempo.as_ref());
+    }
     if selected {
         p.rect_stroke(
             bar,
