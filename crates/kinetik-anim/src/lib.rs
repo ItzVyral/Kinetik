@@ -13,7 +13,7 @@ pub mod transform;
 
 pub use bezier::{CubicBezier, Handle, ae_segment_curve};
 pub use easing::{ease, out_back};
-pub use eval::{keys_value_at, segment_progress, value_at};
+pub use eval::{content_time, keys_value_at, segment_progress, value_at};
 pub use selector::{Rng, ease_high_low, range_influence, selectors_influence, shape_value};
 pub use text::{
     Block, CharInfo, CharState, Cursor, Reveal, TextEffects, TextFrame, apply_animator,

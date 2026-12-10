@@ -209,6 +209,11 @@ pub struct Layer {
     pub stretch: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<LayerId>,
+    /// Remappage temporel (Time Remap d'AE, métrage et précomp) : à chaque temps du calque,
+    /// l'instant du média (ou de la précomp) affiché, en secondes. Les keyframes du calque
+    /// lui-même restent en temps de calque.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_remap: Option<Property<f64>>,
     /// Masques, combinés dans l'ordre (repère du calque).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub masks: Vec<Mask>,
@@ -247,6 +252,7 @@ impl Layer {
             start_beats: None,
             stretch: 100.0,
             parent: None,
+            time_remap: None,
             masks: Vec::new(),
             effects: Vec::new(),
             matte: None,

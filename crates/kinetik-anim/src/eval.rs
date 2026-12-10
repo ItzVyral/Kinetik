@@ -345,3 +345,45 @@ mod tests {
         assert_eq!(value_at(&c, 0.5, None), Color::linear(0.5, 0.5, 0.5, 1.0));
     }
 }
+
+/// Instant du contenu (média ou précomp) d'un calque au temps de calque `local_t` : le
+/// remappage temporel s'il existe (Time Remap d'AE, valeur en secondes de contenu), sinon le
+/// temps de calque lui-même.
+pub fn content_time(
+    layer: &kinetik_core::Layer,
+    local_t: f64,
+    tempo: Option<&kinetik_core::Tempo>,
+) -> f64 {
+    match &layer.time_remap {
+        Some(remap) => value_at(remap, local_t, tempo),
+        None => local_t,
+    }
+}
+
+#[cfg(test)]
+mod content_time_tests {
+    use super::*;
+    use kinetik_core::{Keyframe, Layer, LayerKind, Property, Tempo};
+
+    /// Ralenti ×0,5 puis arrêt sur image : le contenu suit la courbe, le calque non.
+    #[test]
+    fn time_remap_drives_content() {
+        let mut l = Layer::new("clip", LayerKind::Footage("c".into()));
+        assert_eq!(content_time(&l, 1.25, None), 1.25);
+        l.time_remap = Some(Property::Animated(vec![
+            Keyframe::at(0.0, 0.0),
+            Keyframe::at(2.0, 1.0),
+            Keyframe::at(3.0, 1.0),
+        ]));
+        assert!((content_time(&l, 1.0, None) - 0.5).abs() < 1e-9);
+        assert!((content_time(&l, 2.5, None) - 1.0).abs() < 1e-9);
+        // Keyframes en temps musicaux : à 120 BPM, le temps 4 tombe à 2 s.
+        let tempo = Tempo::new(120.0, 0.0, 4);
+        let mut k = Keyframe::at(0.0, 0.0);
+        k.t = None;
+        k.t_beats = Some(4.0);
+        k.v = 3.0;
+        l.time_remap = Some(Property::Animated(vec![Keyframe::at(0.0, 0.0), k]));
+        assert!((content_time(&l, 1.0, Some(&tempo)) - 1.5).abs() < 1e-9);
+    }
+}
