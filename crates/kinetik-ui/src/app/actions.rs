@@ -68,6 +68,34 @@ pub enum Action {
     PulseBeat,
     DetectTempo,
     FitViewer,
+    Rename,
+    SelectAll,
+    DeselectAll,
+    CenterLayer,
+    CenterAnchor,
+    FitToComp,
+    ResetTransform,
+    ToggleVisible,
+    ToggleSolo,
+    ToggleLock,
+    ToggleMotionBlur,
+    Toggle3D,
+    HoldKeys,
+    LinearKeys,
+    SequenceBeats,
+    SnapToBeat,
+    WordsOnBeats,
+    ResAuto,
+    ResFull,
+    ResHalf,
+    ResThird,
+    ResQuarter,
+    TransparencyGrid,
+    ClearWorkArea,
+    WorkspaceDefault,
+    WorkspaceAnimation,
+    WorkspaceLearn,
+    WorkspaceMinimal,
 }
 
 const NONE: Modifiers = Modifiers::NONE;
@@ -145,6 +173,34 @@ impl Action {
         Action::SafeZones,
         Action::Snapping,
         Action::FitViewer,
+        Action::Rename,
+        Action::SelectAll,
+        Action::DeselectAll,
+        Action::CenterLayer,
+        Action::CenterAnchor,
+        Action::FitToComp,
+        Action::ResetTransform,
+        Action::ToggleVisible,
+        Action::ToggleSolo,
+        Action::ToggleLock,
+        Action::ToggleMotionBlur,
+        Action::Toggle3D,
+        Action::HoldKeys,
+        Action::LinearKeys,
+        Action::SequenceBeats,
+        Action::SnapToBeat,
+        Action::WordsOnBeats,
+        Action::ResAuto,
+        Action::ResFull,
+        Action::ResHalf,
+        Action::ResThird,
+        Action::ResQuarter,
+        Action::TransparencyGrid,
+        Action::ClearWorkArea,
+        Action::WorkspaceDefault,
+        Action::WorkspaceAnimation,
+        Action::WorkspaceLearn,
+        Action::WorkspaceMinimal,
     ];
 
     pub fn label(self) -> &'static str {
@@ -212,6 +268,34 @@ impl Action {
             Action::PulseBeat => "Pulser sur le temps (expression d'échelle)",
             Action::DetectTempo => "Détecter le tempo de la musique",
             Action::FitViewer => "Ajuster le viewer à la fenêtre",
+            Action::Rename => "Renommer le calque",
+            Action::SelectAll => "Tout sélectionner",
+            Action::DeselectAll => "Tout désélectionner",
+            Action::CenterLayer => "Centrer le calque dans la composition",
+            Action::CenterAnchor => "Centrer le point d'ancrage dans le contenu du calque",
+            Action::FitToComp => "Ajuster à la composition",
+            Action::ResetTransform => "Réinitialiser la transformation",
+            Action::ToggleVisible => "Afficher / masquer le calque",
+            Action::ToggleSolo => "Solo",
+            Action::ToggleLock => "Verrouiller / déverrouiller le calque",
+            Action::ToggleMotionBlur => "Flou de mouvement du calque",
+            Action::Toggle3D => "Calque 3D",
+            Action::HoldKeys => "Basculer en keyframe maintenue (Hold)",
+            Action::LinearKeys => "Interpolation linéaire",
+            Action::SequenceBeats => "Séquencer les calques sur le tempo",
+            Action::SnapToBeat => "Caler le début du calque sur le temps le plus proche",
+            Action::WordsOnBeats => "Mots sur le tempo…",
+            Action::ResAuto => "Résolution : auto",
+            Action::ResFull => "Résolution : intégrale",
+            Action::ResHalf => "Résolution : demie",
+            Action::ResThird => "Résolution : tiers",
+            Action::ResQuarter => "Résolution : quart",
+            Action::TransparencyGrid => "Grille de transparence",
+            Action::ClearWorkArea => "Lire toute la composition (effacer la zone de travail)",
+            Action::WorkspaceDefault => "Espace de travail : Par défaut",
+            Action::WorkspaceAnimation => "Espace de travail : Animation",
+            Action::WorkspaceLearn => "Espace de travail : Apprendre",
+            Action::WorkspaceMinimal => "Espace de travail : Minimal",
         }
     }
 
@@ -281,6 +365,34 @@ impl Action {
             Action::PulseBeat => None,
             Action::DetectTempo => None,
             Action::FitViewer => ks(SHIFT, Key::Slash),
+            Action::Rename => ks(NONE, Key::Enter),
+            Action::SelectAll => ks(CTRL, Key::A),
+            Action::DeselectAll => ks(CTRL.plus(SHIFT), Key::A),
+            Action::CenterLayer => ks(CTRL, Key::Home),
+            Action::CenterAnchor => ks(CTRL.plus(ALT), Key::Home),
+            Action::FitToComp => ks(CTRL.plus(ALT), Key::F),
+            Action::ToggleLock => ks(CTRL, Key::L),
+            Action::HoldKeys => ks(CTRL.plus(ALT), Key::H),
+            Action::ResFull => ks(CTRL, Key::J),
+            Action::ResHalf => ks(CTRL.plus(SHIFT), Key::J),
+            Action::ResQuarter => ks(CTRL.plus(ALT).plus(SHIFT), Key::J),
+            Action::ResetTransform
+            | Action::ToggleVisible
+            | Action::ToggleSolo
+            | Action::ToggleMotionBlur
+            | Action::Toggle3D
+            | Action::LinearKeys
+            | Action::SequenceBeats
+            | Action::SnapToBeat
+            | Action::WordsOnBeats
+            | Action::ResAuto
+            | Action::ResThird
+            | Action::TransparencyGrid
+            | Action::ClearWorkArea
+            | Action::WorkspaceMinimal => None,
+            Action::WorkspaceDefault => ks(SHIFT, Key::F10),
+            Action::WorkspaceAnimation => ks(SHIFT, Key::F11),
+            Action::WorkspaceLearn => ks(SHIFT, Key::F12),
         }
     }
 
