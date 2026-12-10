@@ -19,12 +19,13 @@ kinetik-core.workspace = true
 kinetik-export.workspace = true
 kinetik-io.workspace = true
 kinetik-render.workspace = true
+kinetik-templates.workspace = true
+kinetik-text.workspace = true
 
 [lints]
 workspace = true
 
 [dev-dependencies]
 kinetik-anim.workspace = true
-kinetik-text.workspace = true
 ron.workspace = true
 skrifa.workspace = true

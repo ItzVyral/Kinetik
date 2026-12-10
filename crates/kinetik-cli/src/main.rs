@@ -83,6 +83,33 @@ enum Cmd {
         #[arg(long, default_value_t = 0.0)]
         first_beat: f64,
     },
+    /// Assistant « paroles → animation » : un montage calé sur la musique, dans un template.
+    Assistant {
+        /// Paroles : une ligne par phrase (fichier, ou « - » pour l'entrée standard).
+        #[arg(long)]
+        lyrics: PathBuf,
+        /// Musique (analysée : tempo, temps forts, sections).
+        #[arg(long)]
+        music: Option<PathBuf>,
+        /// editorial-night, swiss-grid, y2k-chrome, brutalist-mono ou lyric-minimal.
+        #[arg(long, default_value = "editorial-night")]
+        template: String,
+        /// Début dans la musique (s), calé sur la mesure ; par défaut la section la plus forte.
+        #[arg(long)]
+        start: Option<f64>,
+        /// Durée du montage (s).
+        #[arg(long, default_value_t = 20.0)]
+        seconds: f64,
+        /// Tempo sans musique.
+        #[arg(long, default_value_t = 120.0)]
+        bpm: f64,
+        /// Titre de la carte de fin.
+        #[arg(long)]
+        title: Option<String>,
+        /// Projet .kinetik à écrire.
+        #[arg(short, long)]
+        output: PathBuf,
+    },
     /// Importe un SVG en calque de forme, dans un nouveau projet (comp à la taille du SVG).
     ImportSvg {
         svg: PathBuf,
@@ -450,6 +477,91 @@ fn analyze(path: &Path, beats: bool) -> Result<()> {
     Ok(())
 }
 
+struct AssistantArgs<'a> {
+    lyrics: &'a Path,
+    music: Option<&'a Path>,
+    template: &'a str,
+    start: Option<f64>,
+    seconds: f64,
+    bpm: f64,
+    title: Option<String>,
+    output: &'a Path,
+}
+
+fn assistant(a: &AssistantArgs<'_>) -> Result<()> {
+    let clock = std::time::Instant::now();
+    let style = kinetik_templates::style::find(a.template).ok_or_else(|| {
+        let ids: Vec<&str> = kinetik_templates::style::all()
+            .iter()
+            .map(|s| s.id)
+            .collect();
+        format!("template inconnu « {} » ({})", a.template, ids.join(", "))
+    })?;
+    let text = if a.lyrics == Path::new("-") {
+        let mut s = String::new();
+        std::io::Read::read_to_string(&mut std::io::stdin(), &mut s).map_err(|e| e.to_string())?;
+        s
+    } else {
+        std::fs::read_to_string(a.lyrics).map_err(|e| format!("{} : {e}", a.lyrics.display()))?
+    };
+    let lines: Vec<String> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if lines.is_empty() {
+        return Err("aucune ligne de paroles".into());
+    }
+    let mut req = kinetik_templates::Request::new(style, lines, a.bpm);
+    req.seconds = a.seconds;
+    req.title = a.title.clone();
+    if let Some(music) = a.music {
+        let clip =
+            kinetik_audio::decode_file(music).map_err(|e| format!("{} : {e}", music.display()))?;
+        let track = kinetik_audio::TrackAnalysis::new(&clip.mono(), clip.sample_rate);
+        let grid = track.grid;
+        // Départ sur une mesure : celle qui suit `--start`, sinon la section la plus énergique
+        // qui laisse la place au montage.
+        let start = match a.start {
+            Some(s) => {
+                let bar = grid.period() * f64::from(grid.beats_per_bar);
+                let first = grid.bar_time(1);
+                first + ((s - first) / bar).round().max(0.0) * bar
+            }
+            None => track
+                .sections
+                .iter()
+                .filter(|s| s.time + a.seconds <= track.duration)
+                .max_by(|x, y| x.energy.total_cmp(&y.energy))
+                .map_or_else(|| grid.bar_time(1), |s| s.time),
+        };
+        req.bpm = grid.bpm;
+        req.beats_per_bar = grid.beats_per_bar as u8;
+        let path = std::fs::canonicalize(music).unwrap_or_else(|_| music.to_owned());
+        req.music = Some((path.to_string_lossy().into_owned(), start));
+        println!(
+            "{} : {:.2} BPM, montage à partir de {start:.3} s (mesure {})",
+            music.display(),
+            grid.bpm,
+            grid.bar_beat(start + 1e-3).0
+        );
+    }
+    let mut fonts = kinetik_text::FontDb::new().map_err(|e| e.to_string())?;
+    let project = kinetik_templates::generate(&req, &mut fonts);
+    kinetik_io::save_project(a.output, &project).map_err(|e| e.to_string())?;
+    let main = project.comps.get("main").map_or(0.0, |c| c.duration);
+    println!(
+        "{} : « {} », {} lignes, {main:.2} s → {} ({:.1} s)",
+        a.template,
+        req.style.name,
+        req.lyrics.len(),
+        a.output.display(),
+        clock.elapsed().as_secs_f64()
+    );
+    Ok(())
+}
+
 fn import_svg(svg: &Path, output: &Path, bg: &str) -> Result<()> {
     let data = std::fs::read(svg).map_err(|e| format!("{} : {e}", svg.display()))?;
     let (shape, (w, h)) = kinetik_io::import_svg(&data).map_err(|e| e.to_string())?;
@@ -506,6 +618,25 @@ fn main() -> ExitCode {
         ),
         Cmd::Info { project } => info(project),
         Cmd::ImportSvg { svg, output, bg } => import_svg(svg, output, bg),
+        Cmd::Assistant {
+            lyrics,
+            music,
+            template,
+            start,
+            seconds,
+            bpm,
+            title,
+            output,
+        } => assistant(&AssistantArgs {
+            lyrics,
+            music: music.as_deref(),
+            template,
+            start: *start,
+            seconds: *seconds,
+            bpm: *bpm,
+            title: title.clone(),
+            output,
+        }),
         Cmd::Analyze { audio, beats } => analyze(audio, *beats),
         Cmd::SyncReport {
             video,
