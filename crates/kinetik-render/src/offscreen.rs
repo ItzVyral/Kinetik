@@ -1,9 +1,10 @@
-//! Exécution des rendus hors écran d'une image (calques floutés) : rendu Vello de la zone,
-//! flou gaussien séparable en compute (`blur.wgsl`, `blur_v.wgsl`), puis substitution de la
-//! texture floutée à l'image que la scène principale dessine (`Renderer::override_image`).
+//! Exécution des rendus hors écran d'une image : rendu Vello de la zone, puis flou gaussien
+//! séparable en compute (`blur.wgsl`, `blur_v.wgsl`) pour un calque flouté, ou dégradé exact en
+//! perspective sur la couverture rendue (`paint.wgsl`) ; la texture obtenue remplace l'image
+//! que la scène principale dessine (`Renderer::override_image`).
 
 use crate::gpu::GpuError;
-use crate::scene::{Frame, Offscreen};
+use crate::scene::{Frame, Offscreen, PaintJob};
 use vello::peniko::Color as PenikoColor;
 use vello::{AaConfig, RenderParams, Renderer, wgpu};
 
@@ -23,7 +24,39 @@ struct Slot {
 pub(crate) struct Blur {
     horizontal: wgpu::ComputePipeline,
     vertical: wgpu::ComputePipeline,
+    paint: wgpu::ComputePipeline,
     slots: Vec<Slot>,
+}
+
+/// Paramètres de `paint.wgsl` (disposition de `Params`, arrêts à la suite).
+fn paint_params(job: &PaintJob) -> Vec<u8> {
+    let mut b = Vec::with_capacity(80 + 32 * job.stops.len());
+    let mut f = |v: f32| b.extend_from_slice(&v.to_le_bytes());
+    for row in &job.matrix {
+        f(row[0]);
+        f(row[1]);
+        f(row[2]);
+        f(0.0);
+    }
+    let mut out = b;
+    for u in [job.kind, job.extend, job.stops.len() as u32, 0] {
+        out.extend_from_slice(&u.to_le_bytes());
+    }
+    for v in job.a {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    for (offset, color) in &job.stops {
+        for v in [*offset, 0.0, 0.0, 0.0] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        for v in color {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    if job.stops.is_empty() {
+        out.extend_from_slice(&[0u8; 32]);
+    }
+    out
 }
 
 fn pipeline(device: &wgpu::Device, source: &str, entry: &str) -> wgpu::ComputePipeline {
@@ -77,6 +110,7 @@ impl Blur {
         Self {
             horizontal: pipeline(device, include_str!("blur.wgsl"), "horizontal"),
             vertical: pipeline(device, include_str!("blur_v.wgsl"), "vertical"),
+            paint: pipeline(device, include_str!("paint.wgsl"), "paint"),
             slots: Vec::new(),
         }
     }
@@ -195,13 +229,42 @@ impl Blur {
                     },
                 )
                 .map_err(|e| GpuError::Vello(e.to_string()))?;
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("kinetik-offscreen"),
+            });
+            if let Some(job) = &off.paint {
+                let bytes = paint_params(job);
+                let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("kinetik-paint-params"),
+                    size: bytes.len() as u64,
+                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                queue.write_buffer(&buffer, 0, &bytes);
+                self.pass(
+                    device,
+                    &mut encoder,
+                    &self.paint,
+                    (&slot.target, &slot.out_view),
+                    &buffer,
+                    size,
+                );
+                queue.submit([encoder.finish()]);
+                renderer.override_image(
+                    &off.image,
+                    Some(wgpu::TexelCopyTextureInfoBase {
+                        texture: slot.out.clone(),
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    }),
+                );
+                continue;
+            }
             let (px, py) = (
                 Self::params(device, queue, off.sigma.0),
                 Self::params(device, queue, off.sigma.1),
             );
-            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("kinetik-blur"),
-            });
             self.pass(
                 device,
                 &mut encoder,
@@ -253,5 +316,24 @@ mod tests {
         assert_eq!(radius(0.05), 0);
         assert_eq!(radius(2.0), 6);
         assert_eq!(radius(13.4), 41);
+    }
+
+    #[test]
+    fn paint_params_follow_the_wgsl_layout() {
+        let job = PaintJob {
+            matrix: [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]],
+            kind: 1,
+            extend: 2,
+            a: [10.0, 11.0, 12.0, 13.0],
+            stops: vec![(0.25, [0.1, 0.2, 0.3, 0.4])],
+        };
+        let b = paint_params(&job);
+        let f = |i: usize| f32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
+        let u = |i: usize| u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
+        assert_eq!(b.len(), 80 + 32);
+        assert_eq!((f(0), f(16), f(40)), (1.0, 4.0, 9.0));
+        assert_eq!((u(48), u(52), u(56)), (1, 2, 1));
+        assert_eq!((f(64), f(76)), (10.0, 13.0));
+        assert_eq!((f(80), f(96), f(108)), (0.25, 0.1, 0.4));
     }
 }
