@@ -153,6 +153,13 @@ fn three_d() {
     golden("3d", "tests/golden/3d.kinetik", 0.0);
 }
 
+/// Motion blur AE (180°, −90°, 16 échantillons, accumulation linéaire) : translation, rotation,
+/// contenu d'une précomp ; un calque sans switch reste net.
+#[test]
+fn motion_blur() {
+    golden("motion-blur", "tests/golden/motion-blur.kinetik", 0.2);
+}
+
 #[test]
 fn layers() {
     golden("layers", "tests/golden/layers.kinetik", 0.0);
