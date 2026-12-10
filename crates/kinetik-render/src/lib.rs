@@ -251,6 +251,38 @@ impl Renderer {
         frames
     }
 
+    /// Donne à `f` les polices du renderer et l'accroche des expressions de `comp` (exports
+    /// vectoriels comme Lottie, qui évaluent les transforms sans rendre d'image).
+    pub fn with_expression_hook<R>(
+        &mut self,
+        project: &Project,
+        comp: &Composition,
+        f: impl FnOnce(&mut FontDb, Option<&dyn kinetik_anim::TransformHook>) -> R,
+    ) -> R {
+        let any = project
+            .comps
+            .values()
+            .flat_map(|c| c.layers.iter())
+            .flat_map(|l| l.expressions.values())
+            .any(|c| c.contains("audio"));
+        let audio = if any {
+            self.audio_for(project, comp)
+        } else {
+            None
+        };
+        let Some(engine) = self.expressions.as_ref() else {
+            return f(&mut self.fonts, None);
+        };
+        let hook = expr::ExprHook::new(engine, audio);
+        let r = f(&mut self.fonts, Some(&hook));
+        for e in hook.errors.into_inner() {
+            if !self.expression_errors.contains(&e) {
+                self.expression_errors.push(e);
+            }
+        }
+        r
+    }
+
     /// Caractères sans glyphe dans aucune police (« tofu ») rencontrés depuis la création.
     pub fn missing_glyphs(&self) -> &[char] {
         &self.missing
