@@ -161,6 +161,77 @@ pub fn import_footage(
     Some(id)
 }
 
+/// Plage du média (s) affichée par le calque métrage `layer` : du début à la fin du calque,
+/// en temps de calque (= temps du média), calée sur les images à `fps`.
+pub fn footage_range(
+    layer: &Layer,
+    tempo: Option<&Tempo>,
+    comp_duration: f64,
+    fps: f64,
+) -> (f64, f64) {
+    let a = layer.local_time(layer.in_time(tempo), tempo).max(0.0);
+    let b = layer
+        .local_time(layer.out_time(tempo, comp_duration), tempo)
+        .max(a);
+    let fps = fps.max(1.0);
+    ((a * fps).floor() / fps, (b * fps).ceil() / fps)
+}
+
+/// Détourage prêt : ajoute l'asset du masque `mask_path` et, au-dessus du calque métrage `i`,
+/// une copie détourée (cache de luminance du masque, juste au-dessus d'elle) — un texte posé
+/// entre la copie et l'original passe derrière le personnage. Le masque commence à l'instant
+/// `media_start` du média. Renvoie l'indice de la copie.
+pub fn add_cutout(
+    project: &mut Project,
+    comp_id: &str,
+    i: usize,
+    mask_path: &std::path::Path,
+    project_dir: Option<&std::path::Path>,
+    media_start: f64,
+) -> Option<usize> {
+    let original = project.comps.get(comp_id)?.layers.get(i)?.clone();
+    let LayerKind::Footage(source) = &original.kind else {
+        return None;
+    };
+    let size = project.assets.get(source).and_then(|a| a.size);
+    let id = asset_id(project, mask_path);
+    project.assets.insert(
+        id.clone(),
+        kinetik_core::Asset {
+            path: asset_path(mask_path, project_dir),
+            sha256: None,
+            size,
+        },
+    );
+    let comp = project.comps.get_mut(comp_id)?;
+    let tempo = comp.tempo;
+    let mut cutout = original.clone();
+    cutout.id = Some(comp.next_layer_id());
+    cutout.name = format!("{} détouré", original.name);
+    cutout.matte = Some(kinetik_core::TrackMatte {
+        mode: kinetik_core::MatteMode::Luma,
+        layer: None,
+    });
+    let mut matte = original.clone();
+    matte.kind = LayerKind::Footage(id);
+    matte.name = format!("Masque — {}", original.name);
+    matte.effects.clear();
+    matte.matte = None;
+    matte.expressions.clear();
+    // Temps 0 du masque = instant `media_start` du média.
+    let start = original.start_time(tempo.as_ref()) + media_start;
+    set_comp_time(
+        &mut matte.start,
+        &mut matte.start_beats,
+        start,
+        tempo.as_ref(),
+    );
+    comp.layers.insert(i, cutout);
+    matte.id = Some(comp.next_layer_id());
+    comp.layers.insert(i, matte);
+    Some(i + 1)
+}
+
 /// Insère un calque en haut de la pile (comme AE) avec un identifiant neuf ; renvoie son indice.
 pub fn insert_layer(comp: &mut Composition, mut layer: Layer) -> usize {
     if layer.id.is_none() {
@@ -713,6 +784,54 @@ mod tests {
             let v = p.components_at(0.0, None);
             p.set_components(0.0, &v, None);
         }
+    }
+
+    #[test]
+    fn cutout_sits_above_with_its_matte() {
+        let mut p = Project::default();
+        p.comps.insert("main".into(), comp());
+        let media = MediaFacts {
+            size: (1920, 1080),
+            duration: Some(8.0),
+        };
+        import_footage(
+            &mut p,
+            "main",
+            std::path::Path::new("/c/marin.mp4"),
+            None,
+            media,
+            2.0,
+        )
+        .unwrap();
+        {
+            // Plan coupé : il commence 1 s après le début du clip.
+            let l = &mut p.comps.get_mut("main").unwrap().layers[0];
+            trim_in(l, 3.0, None);
+            trim_out(l, 5.0, None);
+        }
+        let l = p.comps["main"].layers[0].clone();
+        assert_eq!(footage_range(&l, None, 10.0, 24.0), (1.0, 3.0));
+        let k = add_cutout(
+            &mut p,
+            "main",
+            0,
+            std::path::Path::new("/c/marin-masque.mkv"),
+            None,
+            1.0,
+        )
+        .unwrap();
+        let c = &p.comps["main"];
+        assert_eq!(k, 1);
+        assert_eq!(c.layers.len(), 3);
+        assert_eq!(c.layers[0].name, "Masque — marin.mp4");
+        assert_eq!(c.layers[1].name, "marin.mp4 détouré");
+        assert_eq!(c.layers[2].name, "marin.mp4");
+        assert!(matches!(c.layers[1].matte, Some(m) if m.layer.is_none()));
+        // Le masque commence à 1 s du média : temps 0 du masque = comp 3 s.
+        assert!((c.layers[0].start_time(None) - 3.0).abs() < 1e-9);
+        assert_eq!(p.assets["marin_masque"].size, Some((1920, 1080)));
+        let ids: std::collections::BTreeSet<_> = c.layers.iter().map(|l| l.id).collect();
+        assert_eq!(ids.len(), 3);
     }
 
     #[test]
