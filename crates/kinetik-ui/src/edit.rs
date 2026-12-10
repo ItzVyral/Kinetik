@@ -200,6 +200,92 @@ pub fn apply_preset(layer: &mut Layer, preset: TextPreset) -> bool {
     true
 }
 
+/// Découpage du texte de « Mots sur le tempo ».
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Split {
+    /// Un calque par mot (japonais : groupes de deux caractères).
+    #[default]
+    Word,
+    /// Un calque par ligne.
+    Line,
+}
+
+/// Réglages de « Mots sur le tempo » : le texte apparaît morceau par morceau, un morceau tous
+/// les `step_beats` temps à partir du premier temps qui suit `start`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WordsOnBeats {
+    pub text: String,
+    pub split: Split,
+    /// Temps de comp du début (calé sur le temps suivant si la comp a un tempo).
+    pub start: f64,
+    /// Durée de chaque morceau, en temps (1 = une noire).
+    pub step_beats: f64,
+    /// Preset appliqué à chaque morceau (identifiant de [`PRESETS`]).
+    pub preset: Option<&'static str>,
+    pub size: f64,
+    pub color: Color,
+    /// Couleur et taille ×1,25 des morceaux qui tombent sur le premier temps d'une mesure.
+    pub accent: Option<Color>,
+}
+
+/// Morceaux de texte de « Mots sur le tempo ».
+pub fn split_text(text: &str, split: Split) -> Vec<String> {
+    let lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
+    match split {
+        Split::Line => lines.map(str::to_owned).collect(),
+        Split::Word => lines.flat_map(kinetik_templates::words).collect(),
+    }
+}
+
+/// Calques de « Mots sur le tempo » (le premier morceau en dernier : il sera sous les suivants
+/// une fois insérés en haut de la pile). Sans tempo, 120 BPM et des temps en secondes.
+pub fn words_on_beats(comp: &Composition, opts: &WordsOnBeats) -> Vec<Layer> {
+    let tempo = comp.tempo;
+    let grid = tempo.unwrap_or_else(|| Tempo::new(120.0, 0.0, 4));
+    let step = opts.step_beats.max(1.0 / 16.0);
+    let first = grid.secs_to_beats(opts.start - 1e-6).ceil();
+    let pieces = split_text(&opts.text, opts.split);
+    let n = pieces.len();
+    let mut out = Vec::with_capacity(n);
+    for (k, piece) in pieces.into_iter().enumerate() {
+        let b0 = first + step * k as f64;
+        // Le dernier morceau reste deux fois plus longtemps.
+        let b1 = b0 + if k + 1 == n { 2.0 * step } else { step };
+        let (t0, t1) = (grid.beats_to_secs(b0), grid.beats_to_secs(b1));
+        let mut l = text_layer(comp, &piece);
+        let downbeat = (b0.rem_euclid(f64::from(grid.beats_per_bar.max(1)))).abs() < 1e-6;
+        if let LayerKind::Text(t) = &mut l.kind {
+            let accent = opts.accent.filter(|_| downbeat);
+            t.size = Property::Static(opts.size * if accent.is_some() { 1.25 } else { 1.0 });
+            t.fill = Some(Property::Static(accent.unwrap_or(opts.color)));
+        }
+        set_comp_time(&mut l.in_point, &mut l.in_beats, t0, tempo.as_ref());
+        set_comp_time(&mut l.out_point, &mut l.out_beats, t1, tempo.as_ref());
+        set_comp_time(&mut l.start, &mut l.start_beats, t0, tempo.as_ref());
+        if let Some(p) = opts.preset.and_then(|id| preset(id, 0.0, tempo.as_ref())) {
+            apply_preset(&mut l, p);
+        }
+        out.push(l);
+    }
+    out.reverse();
+    out
+}
+
+/// Assistant « Séquencer les calques » d'AE, calé sur le tempo : le k-ième calque de `indices`
+/// commence `k × step_beats` temps après `start` (calé sur un temps), sa durée est gardée.
+pub fn sequence_layers(comp: &mut Composition, indices: &[usize], start: f64, step_beats: f64) {
+    let tempo = comp.tempo;
+    let grid = tempo.unwrap_or_else(|| Tempo::new(120.0, 0.0, 4));
+    let first = grid.secs_to_beats(start - 1e-6).ceil();
+    let dur = comp.duration;
+    for (k, &i) in indices.iter().enumerate() {
+        let t = grid.beats_to_secs(first + step_beats * k as f64);
+        if let Some(l) = comp.layers.get_mut(i) {
+            move_in_to(l, t, tempo.as_ref(), dur);
+        }
+    }
+}
+
 /// Variante d'Easy Ease (F9, Shift+F9, Ctrl+Shift+F9).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EaseKind {
@@ -382,6 +468,59 @@ mod tests {
             &mut solid_layer(Color::BLACK),
             preset("Pop", 0.0, None).unwrap()
         ));
+    }
+
+    #[test]
+    fn words_land_on_beats() {
+        let mut c = comp();
+        c.tempo = Some(Tempo::new(120.0, 0.25, 4));
+        let opts = WordsOnBeats {
+            text: "NIGHT DANCER\n今夜すべて".into(),
+            split: Split::Word,
+            start: 0.3,
+            step_beats: 1.0,
+            preset: Some("Pop"),
+            size: 140.0,
+            color: Color::WHITE,
+            accent: Some(Color::from_srgb8(0xFF, 0x73, 0x00, 255)),
+        };
+        let layers = words_on_beats(&c, &opts);
+        // NIGHT, DANCER, 今夜, すべて ; le premier morceau est au fond.
+        assert_eq!(layers.len(), 4);
+        let first = layers.last().unwrap();
+        assert_eq!(first.name, "NIGHT");
+        let tempo = c.tempo.as_ref();
+        // Premier temps après 0,3 s : 0,75 s (temps 1 avec le décalage de 0,25 s).
+        assert!((first.in_time(tempo) - 0.75).abs() < 1e-9);
+        assert!((first.out_time(tempo, 10.0) - 1.25).abs() < 1e-9);
+        assert_eq!(first.in_beats, Some(1.0));
+        let last = &layers[0];
+        assert_eq!(last.name, "すべて");
+        assert!((last.in_time(tempo) - 2.25).abs() < 1e-9);
+        assert!((last.out_time(tempo, 10.0) - 3.25).abs() < 1e-9);
+        let LayerKind::Text(t) = &first.kind else {
+            panic!()
+        };
+        assert_eq!(t.animators.len(), 1);
+        // « すべて » tombe sur le temps 4 (début de mesure) : accentué.
+        let LayerKind::Text(t) = &last.kind else {
+            panic!()
+        };
+        assert_eq!(t.size, Property::Static(175.0));
+        assert_eq!(split_text("a b\n\nc d", Split::Line), vec!["a b", "c d"]);
+    }
+
+    #[test]
+    fn sequence_layers_on_beats() {
+        let mut c = comp();
+        c.tempo = Some(Tempo::new(120.0, 0.0, 4));
+        for _ in 0..3 {
+            insert_layer(&mut c, solid_layer(Color::BLACK));
+        }
+        sequence_layers(&mut c, &[2, 1, 0], 0.1, 2.0);
+        let tempo = c.tempo;
+        let ins: Vec<f64> = c.layers.iter().map(|l| l.in_time(tempo.as_ref())).collect();
+        assert_eq!(ins, vec![2.5, 1.5, 0.5]);
     }
 
     #[test]
