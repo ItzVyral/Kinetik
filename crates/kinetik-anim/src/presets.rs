@@ -149,18 +149,20 @@ pub fn apply_preset(
             distance,
             blur,
             skew,
+            fade,
             ..
         } => {
-            let (dist, b, k) = (
+            let (dist, b, k, f) = (
                 distance.unwrap_or(0.55),
                 blur.unwrap_or(10.0),
                 skew.unwrap_or(-8.0),
+                fade.unwrap_or(4.0),
             );
             for (i, st) in states {
                 let u = clamp01(timing.raw(lt, i));
                 let v = out_expo(u);
                 st.offset.y += (1.0 - v) * dist * size;
-                st.opacity *= if u <= 0.0 { 0.0 } else { clamp01(u * 4.0) };
+                st.opacity *= if u <= 0.0 { 0.0 } else { clamp01(u * f) };
                 st.blur += (1.0 - v) * b;
                 st.skew += (1.0 - v) * k;
             }
@@ -451,6 +453,19 @@ mod tests {
         near(c.opacity, 1.0);
         near(c.blur, 0.5568116988377125);
         near(c.skew, -0.44544935907017);
+        // Apparition réglable : référence u × 4, immédiate (この), lente (titre de fin).
+        near(
+            eval("NIGHT", 100.0, &["Rise()"], 0.05).chars[0].opacity,
+            0.05 / 0.9 * 4.0,
+        );
+        near(
+            eval("NIGHT", 100.0, &["Rise(fade: 1e9)"], 0.05).chars[0].opacity,
+            1.0,
+        );
+        near(
+            eval("NIGHT", 100.0, &["Rise(fade: 2.0)"], 0.05).chars[0].opacity,
+            0.05 / 0.9 * 2.0,
+        );
         // Pas encore parti : invisible.
         assert!(eval("NIGHT", 100.0, &["Rise(start_beats: 1.0)"], 0.5).chars[0].is_hidden());
         // Fini : au repos.

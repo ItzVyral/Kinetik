@@ -431,6 +431,9 @@ text_presets! {
         blur: f64,
         /// Inclinaison initiale en degrés.
         skew: f64,
+        /// Vitesse d'apparition : opacité = min(1, u × fade) (4 dans la référence ; très grand
+        /// = apparition immédiate).
+        fade: f64,
     },
     /// Échelle 0 → 1 avec dépassement et légère rotation (texte gras).
     Pop("Pop") {
@@ -615,6 +618,7 @@ mod tests {
             distance: None,
             blur: None,
             skew: None,
+            fade: None,
         };
         p.set_start(2.0, true);
         assert_eq!(
