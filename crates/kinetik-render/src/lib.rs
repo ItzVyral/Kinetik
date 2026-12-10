@@ -70,6 +70,8 @@ pub struct Renderer {
     /// Dossier du projet (chemins relatifs des médias : musique pour `audio.amp()`).
     project_dir: Option<PathBuf>,
     audio: HashMap<PathBuf, Option<Arc<kinetik_expr::AudioEnvelopes>>>,
+    /// Images des calques métrage, partagées avec les jumeaux ([`Self::fork`]).
+    footage: footage::FootageStore,
 }
 
 impl Renderer {
@@ -95,6 +97,7 @@ impl Renderer {
             expression_errors: Vec::new(),
             project_dir: None,
             audio: HashMap::new(),
+            footage: footage::FootageStore::new(),
         }
         .with_expressions())
     }
@@ -119,6 +122,7 @@ impl Renderer {
             expression_errors: Vec::new(),
             project_dir: None,
             audio: HashMap::new(),
+            footage: footage::FootageStore::new(),
         }
         .with_expressions())
     }
@@ -182,6 +186,7 @@ impl Renderer {
             expression_errors: Vec::new(),
             project_dir: self.project_dir.clone(),
             audio: self.audio.clone(),
+            footage: self.footage.clone(),
         }
         .with_expressions())
     }
@@ -213,6 +218,21 @@ impl Renderer {
     /// Dossier du projet, pour retrouver la musique des expressions `audio.amp()`.
     pub fn set_project_dir(&mut self, dir: impl Into<PathBuf>) {
         self.project_dir = Some(dir.into());
+    }
+
+    /// Erreurs de métrage (média introuvable, ffmpeg absent…) rencontrées depuis la création.
+    pub fn footage_errors(&self) -> Vec<String> {
+        self.footage.errors()
+    }
+
+    /// Caractéristiques (taille, cadence, nombre d'images) du métrage de l'asset `asset`.
+    pub fn footage_info(&self, project: &Project, asset: &str) -> Option<footage::MediaInfo> {
+        let src = footage::ProjectFootage {
+            project,
+            dir: self.project_dir.as_deref(),
+            store: &self.footage,
+        };
+        self.footage.info(&src.path(asset)?)
     }
 
     /// Erreurs d'expressions rencontrées depuis la création (sans doublon).
@@ -266,11 +286,22 @@ impl Renderer {
             .flat_map(|c| c.layers.iter())
             .flat_map(|l| l.expressions.values())
             .collect();
+        let (dir, store) = (self.project_dir.clone(), self.footage.clone());
+        let src = footage::ProjectFootage {
+            project,
+            dir: dir.as_deref(),
+            store: &store,
+        };
+        let footage = Some(&src as &dyn footage::FootageSource);
         if codes.is_empty() || self.expressions.is_none() {
             let (fonts, missing) = (&mut self.fonts, &mut self.missing);
             return offsets
                 .into_iter()
-                .map(|d| build_scene_scaled(project, comp, t, d, scale, fonts, missing, None))
+                .map(|d| {
+                    scene::build_scene_with(
+                        project, comp, t, d, scale, fonts, missing, None, footage,
+                    )
+                })
                 .collect();
         }
         let audio = if codes.iter().any(|c| c.contains("audio")) {
@@ -285,7 +316,19 @@ impl Renderer {
         let (fonts, missing) = (&mut self.fonts, &mut self.missing);
         let frames = offsets
             .into_iter()
-            .map(|d| build_scene_scaled(project, comp, t, d, scale, fonts, missing, Some(&hook)))
+            .map(|d| {
+                scene::build_scene_with(
+                    project,
+                    comp,
+                    t,
+                    d,
+                    scale,
+                    fonts,
+                    missing,
+                    Some(&hook),
+                    footage,
+                )
+            })
             .collect();
         for e in hook.errors.into_inner() {
             if !self.expression_errors.contains(&e) {

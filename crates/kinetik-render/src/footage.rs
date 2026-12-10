@@ -268,10 +268,7 @@ impl Store {
             }
         }
         let mut last = None;
-        loop {
-            let Some(d) = self.decoders.get_mut(path) else {
-                break;
-            };
+        while let Some(d) = self.decoders.get_mut(path) {
             d.last_use = clock;
             if d.next > n {
                 break;

@@ -26,6 +26,8 @@ pub(crate) struct TextCtx<'a> {
     pub out: vello::kurbo::Rect,
     /// Expressions des transforms.
     pub hook: Option<&'a dyn kinetik_anim::TransformHook>,
+    /// Images des calques métrage (absent : ils ne sont pas dessinés).
+    pub footage: Option<&'a dyn crate::footage::FootageSource>,
 }
 
 fn affine(m: DMat3) -> Affine {

@@ -248,7 +248,11 @@ fn layer_is_drawn(layer: &Layer, comp: &Composition, t: f64, any_solo: bool) -> 
         && layer.is_active(t, comp.tempo.as_ref(), comp.duration)
         && matches!(
             layer.kind,
-            LayerKind::Solid(_) | LayerKind::Shape(_) | LayerKind::Text(_) | LayerKind::Comp(_)
+            LayerKind::Solid(_)
+                | LayerKind::Shape(_)
+                | LayerKind::Text(_)
+                | LayerKind::Comp(_)
+                | LayerKind::Footage(_)
         )
 }
 
@@ -1599,6 +1603,12 @@ fn draw_layer(
                 scene.pop_layer();
             }
         }
+        LayerKind::Footage(asset) => {
+            // Image en pixels du média, coin haut gauche à l'origine du calque (comme AE).
+            if let Some(image) = ctx.footage.and_then(|f| f.frame(asset, local_t)) {
+                scene.draw_image(&image, affine);
+            }
+        }
         _ => {}
     }
 }
@@ -1766,6 +1776,22 @@ pub fn build_scene_scaled(
     missing: &mut Vec<char>,
     hook: Option<&dyn kinetik_anim::TransformHook>,
 ) -> Frame {
+    build_scene_with(project, comp, t, delta, scale, fonts, missing, hook, None)
+}
+
+/// Comme [`build_scene_scaled`], avec les images des calques métrage.
+#[allow(clippy::too_many_arguments, reason = "paramètres du rendu d'une image")]
+pub(crate) fn build_scene_with(
+    project: &Project,
+    comp: &Composition,
+    t: f64,
+    delta: f64,
+    scale: f64,
+    fonts: &mut FontDb,
+    missing: &mut Vec<char>,
+    hook: Option<&dyn kinetik_anim::TransformHook>,
+    footage: Option<&dyn crate::footage::FootageSource>,
+) -> Frame {
     let mut scene = Scene::new();
     let mut offscreen = Vec::new();
     let (w, h) = scaled_size(comp.size, scale);
@@ -1775,6 +1801,7 @@ pub fn build_scene_scaled(
         offscreen: &mut offscreen,
         out: Rect::new(0.0, 0.0, f64::from(w), f64::from(h)),
         hook,
+        footage,
     };
     // Le fond fait partie de la composition (les modes de fusion s'y appliquent, comme sur le
     // fond d'une page dans la référence ; un Stencil le découpe aussi).
