@@ -224,6 +224,13 @@ fn night_dancer() {
     golden("night-dancer", "examples/night-dancer.kinetik", 1.0);
 }
 
+/// Expressions (`07-expressions.md`) : tableau + tableau, liaison à un nul, `onBeat`,
+/// `wiggle`, `linear`, `loopOut("pingpong")`, contrôle Slider.
+#[test]
+fn expressions() {
+    golden("expressions", "tests/golden/expressions.kinetik", 0.8);
+}
+
 #[test]
 fn layers() {
     golden("layers", "tests/golden/layers.kinetik", 0.0);

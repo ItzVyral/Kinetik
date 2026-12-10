@@ -1,0 +1,58 @@
+(
+  version: 1,
+  comps: {
+    "main": (
+      name: "Expressions : value + [ ], liaison à un nul, onBeat, wiggle, linear, loopOut, contrôle",
+      size: (640, 300),
+      fps: (30, 1),
+      duration: 4.0,
+      bg: "#EFEEF1",
+      tempo: (bpm: 120.0, offset: 0.0, beats_per_bar: 4),
+      layers: [
+        (
+          id: 1,
+          name: "Pivot",
+          kind: Null,
+          transform: (rotation: Animated([(t: 0.0, v: 0.0), (t: 1.0, v: 30.0)])),
+          effects: [SliderControl(name: "Taille", value: 70.0)],
+        ),
+        (
+          name: "carré qui ondule (value + [0, sin])",
+          kind: Shape((groups: [(items: [Rect(size: (50.0, 50.0)), Fill(color: "#FF7300")])])),
+          transform: (position: (70.0, 150.0)),
+          expressions: {"transform.position": "value + [0, Math.sin(time*4)*60]"},
+        ),
+        (
+          name: "étoile liée au nul (rotation × 2)",
+          kind: Shape((groups: [(items: [Polystar(points: 5.0, outer_radius: 45.0, inner_radius: 20.0), Fill(color: "#1236FF")])])),
+          transform: (position: (190.0, 150.0)),
+          expressions: {"transform.rotation": "thisComp.layer(\"Pivot\").transform.rotation * 2"},
+        ),
+        (
+          name: "cercle pulsé sur le temps",
+          kind: Shape((groups: [(items: [Ellipse(size: (70.0, 70.0)), Fill(color: "#111113")])])),
+          transform: (position: (310.0, 150.0)),
+          expressions: {"transform.scale": "s = 100*(1 + 0.4*onBeat()); [s, s]"},
+        ),
+        (
+          name: "wiggle et opacité linéaire",
+          kind: Shape((groups: [(items: [Rect(size: (60.0, 60.0)), Fill(color: "#FFD20A")])])),
+          transform: (position: (430.0, 150.0)),
+          expressions: {
+            "transform.position": "wiggle(2, 30)",
+            "transform.opacity": "linear(time, 0, 1, 20, 100)",
+          },
+        ),
+        (
+          name: "boucle pingpong et taille du contrôle",
+          kind: Shape((groups: [(items: [Ellipse(size: (40.0, 40.0)), Fill(color: "#E23B2E")])])),
+          transform: (position: Animated([(t: 0.0, v: (540.0, 80.0)), (t: 0.5, v: (540.0, 220.0))])),
+          expressions: {
+            "transform.position": "loopOut(\"pingpong\")",
+            "transform.scale": "k = thisComp.layer(1).effect(\"Taille\")(\"Slider\"); [k * 2, k * 2]",
+          },
+        ),
+      ],
+    ),
+  },
+)
