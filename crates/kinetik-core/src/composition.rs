@@ -3,14 +3,27 @@
 use crate::{Color, FrameRate, Layer, LayerId, Tempo, resolve_time};
 use serde::{Deserialize, Serialize};
 
-/// Réglages de motion blur de la comp (défauts AE : 180°, −90°, 16 échantillons).
+/// Réglages de motion blur de la comp (`06-motion-blur-rendu.md` §1 ; défauts AE : 180°,
+/// −90°, 16 échantillons). Sous-image k sur N : `t + phase/360/fps + (k + ½)/N · angle/360/fps`,
+/// pour les calques dont le switch motion blur est actif.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct MotionBlur {
     #[serde(default)]
     pub enabled: bool,
     pub shutter_angle: f64,
     pub shutter_phase: f64,
+    /// Nombre d'échantillons (maximum si `adaptive`).
     pub samples: u32,
+    /// Nombre d'échantillons selon la vitesse des calques (1 s'ils sont immobiles).
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub adaptive: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+fn is_true(b: &bool) -> bool {
+    *b
 }
 
 impl Default for MotionBlur {
@@ -20,7 +33,21 @@ impl Default for MotionBlur {
             shutter_angle: 180.0,
             shutter_phase: -90.0,
             samples: 16,
+            adaptive: true,
         }
+    }
+}
+
+impl MotionBlur {
+    /// Décalages (s) des `n` sous-images autour de l'instant d'une image.
+    pub fn offsets(&self, fps: f64, n: u32) -> Vec<f64> {
+        let n = n.max(1);
+        let frame = 1.0 / fps.max(1e-9);
+        let start = self.shutter_phase / 360.0 * frame;
+        let window = self.shutter_angle / 360.0 * frame;
+        (0..n)
+            .map(|k| start + (f64::from(k) + 0.5) / f64::from(n) * window)
+            .collect()
     }
 }
 
@@ -133,6 +160,27 @@ impl Composition {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shutter_offsets_follow_ae() {
+        // 180°, −90° à 30 i/s : fenêtre [−1/120, +1/120] centrée sur l'image.
+        let o = MotionBlur::default().offsets(30.0, 2);
+        assert!((o[0] + 1.0 / 240.0).abs() < 1e-12 && (o[1] - 1.0 / 240.0).abs() < 1e-12);
+        // Référence : 4 sous-images, 270° centrés (phase −135°).
+        let mb = MotionBlur {
+            enabled: true,
+            shutter_angle: 270.0,
+            shutter_phase: -135.0,
+            samples: 4,
+            adaptive: false,
+        };
+        let r: Vec<f64> = (0..4)
+            .map(|k| ((k as f64 + 0.5) / 4.0 - 0.5) * (0.75 / 30.0))
+            .collect();
+        for (a, b) in mb.offsets(30.0, 4).iter().zip(&r) {
+            assert!((a - b).abs() < 1e-12);
+        }
+    }
     use crate::LayerKind;
 
     #[test]
