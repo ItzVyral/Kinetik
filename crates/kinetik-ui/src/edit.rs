@@ -56,6 +56,7 @@ pub fn attach_music(project: &mut Project, comp_id: &str, path: &std::path::Path
             path: path.to_string_lossy().into_owned(),
             sha256: None,
             size: None,
+            ..Default::default()
         },
     );
     if let Some(c) = project.comps.get_mut(comp_id) {
@@ -110,10 +111,8 @@ pub struct MediaFacts {
     pub duration: Option<f64>,
 }
 
-/// Ajoute le média `path` aux assets et un calque métrage en haut de la pile, à l'instant `t` :
-/// centré, mis à l'échelle pour tenir entier dans la comp (proportions gardées), point
-/// d'ancrage au centre de l'image. Une vidéo dure sa longueur ; une image fixe, jusqu'à la fin
-/// de la comp. Renvoie l'identifiant de l'asset.
+/// Ajoute le média `path` aux assets et un calque métrage en haut de la pile, à l'instant `t`
+/// (cf. [`place_clip`]). Renvoie l'identifiant de l'asset.
 pub fn import_footage(
     project: &mut Project,
     comp_id: &str,
@@ -122,26 +121,71 @@ pub fn import_footage(
     media: MediaFacts,
     t: f64,
 ) -> Option<String> {
+    project.comps.get(comp_id)?;
+    let id = add_media(project, path, project_dir, media);
+    place_clip(project, comp_id, &id, None, t)?;
+    Some(id)
+}
+
+/// Ajoute le média `path` aux assets (bibliothèque) sans calque. Renvoie son identifiant.
+pub fn add_media(
+    project: &mut Project,
+    path: &std::path::Path,
+    project_dir: Option<&std::path::Path>,
+    media: MediaFacts,
+) -> String {
     let id = asset_id(project, path);
-    let comp = project.comps.get(comp_id)?;
-    let (w, h) = (
-        f64::from(media.size.0.max(1)),
-        f64::from(media.size.1.max(1)),
+    project.assets.insert(
+        id.clone(),
+        kinetik_core::Asset {
+            path: asset_path(path, project_dir),
+            sha256: None,
+            size: Some(media.size),
+            duration: media.duration,
+            marks: None,
+        },
+    );
+    id
+}
+
+/// Calque métrage de l'asset `id` en haut de la pile, commençant à l'instant `t` de la comp :
+/// la partie `range` du média (s), sinon ses points I/O de la bibliothèque, sinon tout le
+/// média. Centré, mis à l'échelle pour tenir entier dans la comp, point d'ancrage au centre de
+/// l'image. Une image fixe dure jusqu'à la fin de la comp. Renvoie l'indice du calque (0).
+pub fn place_clip(
+    project: &mut Project,
+    comp_id: &str,
+    id: &str,
+    range: Option<(f64, f64)>,
+    t: f64,
+) -> Option<usize> {
+    let asset = project.assets.get(id)?.clone();
+    let comp = project.comps.get_mut(comp_id)?;
+    let (w, h) = asset.size.map_or(
+        (f64::from(comp.size.0), f64::from(comp.size.1)),
+        |(w, h)| (f64::from(w.max(1)), f64::from(h.max(1))),
     );
     let (cw, ch) = (f64::from(comp.size.0), f64::from(comp.size.1));
     let k = round6((cw / w).min(ch / h) * 100.0);
-    let name = path
+    let name = std::path::Path::new(&asset.path)
         .file_name()
-        .map_or_else(|| id.clone(), |n| n.to_string_lossy().into_owned());
-    let mut layer = Layer::new(name, LayerKind::Footage(id.clone()));
+        .map_or_else(|| id.to_owned(), |n| n.to_string_lossy().into_owned());
+    let mut layer = Layer::new(name, LayerKind::Footage(id.to_owned()));
     layer.transform.anchor = Property::Static(DVec2::new(w / 2.0, h / 2.0));
     layer.transform.position = Property::Static(DVec2::new(cw / 2.0, ch / 2.0));
     layer.transform.scale = Property::Static(DVec2::new(k, k));
     let tempo = comp.tempo;
+    let range = range.or(asset.marks).or(asset.duration.map(|d| (0.0, d)));
+    let media_in = range.map_or(0.0, |r| r.0.max(0.0));
     set_comp_time(&mut layer.in_point, &mut layer.in_beats, t, tempo.as_ref());
-    set_comp_time(&mut layer.start, &mut layer.start_beats, t, tempo.as_ref());
-    if let Some(d) = media.duration.filter(|d| *d > 0.0) {
-        let out = (t + d).min(comp.duration);
+    set_comp_time(
+        &mut layer.start,
+        &mut layer.start_beats,
+        t - media_in,
+        tempo.as_ref(),
+    );
+    if let Some((a, b)) = range.filter(|r| r.1 > r.0) {
+        let out = (t + b - a).min(comp.duration);
         set_comp_time(
             &mut layer.out_point,
             &mut layer.out_beats,
@@ -149,16 +193,7 @@ pub fn import_footage(
             tempo.as_ref(),
         );
     }
-    project.assets.insert(
-        id.clone(),
-        kinetik_core::Asset {
-            path: asset_path(path, project_dir),
-            sha256: None,
-            size: Some(media.size),
-        },
-    );
-    insert_layer(project.comps.get_mut(comp_id)?, layer);
-    Some(id)
+    Some(insert_layer(comp, layer))
 }
 
 /// Plage du média (s) affichée par le calque métrage `layer` : du début à la fin du calque,
@@ -201,6 +236,7 @@ pub fn add_cutout(
             path: asset_path(mask_path, project_dir),
             sha256: None,
             size,
+            ..Default::default()
         },
     );
     let comp = project.comps.get_mut(comp_id)?;
@@ -784,6 +820,30 @@ mod tests {
             let v = p.components_at(0.0, None);
             p.set_components(0.0, &v, None);
         }
+    }
+
+    #[test]
+    fn clips_are_placed_from_their_marks() {
+        let mut p = Project::default();
+        p.comps.insert("main".into(), comp());
+        let media = MediaFacts {
+            size: (1920, 1080),
+            duration: Some(6.0),
+        };
+        let id = add_media(&mut p, std::path::Path::new("/c/plan.mp4"), None, media);
+        assert_eq!(p.assets[&id].duration, Some(6.0));
+        assert!(p.comps["main"].layers.is_empty());
+        // Points I/O de la bibliothèque : 1,5 → 2,5 s du média, posé à 4 s de la comp.
+        p.assets.get_mut(&id).unwrap().marks = Some((1.5, 2.5));
+        place_clip(&mut p, "main", &id, None, 4.0).unwrap();
+        let l = &p.comps["main"].layers[0];
+        assert!((l.in_time(None) - 4.0).abs() < 1e-9);
+        assert!((l.out_time(None, 10.0) - 5.0).abs() < 1e-9);
+        // Temps de calque à l'entrée = 1,5 s du média.
+        assert!((l.local_time(4.0, None) - 1.5).abs() < 1e-9);
+        // Plage explicite prioritaire.
+        place_clip(&mut p, "main", &id, Some((0.0, 1.0)), 0.0).unwrap();
+        assert!((p.comps["main"].layers[0].out_time(None, 10.0) - 1.0).abs() < 1e-9);
     }
 
     #[test]
