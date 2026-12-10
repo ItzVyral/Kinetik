@@ -12,7 +12,7 @@ use crate::text::{TextCtx, draw_text};
 use kinetik_anim::{active_camera, evaluate_transform, world_matrices};
 use kinetik_core::{
     BlendMode, BlurDimensions, Color, Composition, Effect, FillRule, Gradient, Layer, LayerKind,
-    Mask, MaskMode, Project, Tempo,
+    LineJoin, Mask, MaskMode, Project, Tempo,
 };
 use kinetik_shapes::{Brush, DrawOp, PaintStyle, affine_from_mat4, evaluate_shape};
 use kinetik_text::FontDb;
@@ -96,8 +96,12 @@ fn compose(c: Compose) -> PenikoBlend {
 }
 
 /// Applique les masques actifs au contenu déjà dessiné dans la couche isolée courante :
-/// leur couverture combinée (Add, Subtract, Intersect, inversion, opacité) est composée en
-/// `DestIn` (`01-concepts-fondamentaux.md` §5).
+/// leur couverture combinée (modes, inversion, opacité, expansion, contour progressif) est
+/// composée en `DestIn` (`01-concepts-fondamentaux.md` §5). Lighten, Darken et Difference
+/// sont l'union, l'intersection et le ou exclusif des couvertures (exacts pour des masques
+/// opaques). Un contour progressif floute la couverture du masque hors écran (sauf dans un
+/// plan projeté).
+#[allow(clippy::too_many_arguments, reason = "contexte de rendu d'une comp")]
 fn apply_masks(
     scene: &mut dyn Canvas,
     masks: &[Mask],
@@ -106,22 +110,45 @@ fn apply_masks(
     layer_affine: Affine,
     base: Affine,
     bounds: &Rect,
+    ctx: &mut TextCtx<'_>,
 ) {
     let white = peniko::Color::WHITE;
+    let projective = scene.is_projective();
     scene.push_layer(compose(Compose::DestIn), 1.0, base, bounds);
     if kinetik_core::mask::starts_full(masks) {
         scene.fill(Fill::NonZero, base, white, None, bounds);
     }
+    let det = |a: Affine| {
+        let c = a.as_coeffs();
+        (c[0] * c[3] - c[1] * c[2]).abs().sqrt()
+    };
     for m in masks.iter().filter(|m| m.mode != MaskMode::None) {
         let op = (kinetik_anim::value_at(&m.opacity, t, tempo) / 100.0).clamp(0.0, 1.0) as f32;
-        let path = kinetik_shapes::to_bez_path(&kinetik_anim::value_at(&m.path, t, tempo));
+        let mut path = kinetik_shapes::to_bez_path(&kinetik_anim::value_at(&m.path, t, tempo));
+        let expansion = kinetik_anim::value_at(&m.expansion, t, tempo);
+        if expansion != 0.0 {
+            path = kinetik_shapes::modifiers::offset(&path, expansion, LineJoin::Round, 4.0);
+        }
         let mode = match m.mode {
-            MaskMode::Add | MaskMode::None => Compose::SrcOver,
+            MaskMode::Add | MaskMode::Lighten | MaskMode::None => Compose::SrcOver,
             MaskMode::Subtract => Compose::DestOut,
-            MaskMode::Intersect => Compose::DestIn,
+            MaskMode::Intersect | MaskMode::Darken => Compose::DestIn,
+            MaskMode::Difference => Compose::Xor,
         };
+        let feather = kinetik_anim::value_at(&m.feather, t, tempo);
+        let sigma = (
+            feather.x.max(0.0) / 2.0 * det(layer_affine),
+            feather.y.max(0.0) / 2.0 * det(layer_affine),
+        );
         scene.push_layer(compose(mode), op, base, bounds);
-        if m.inverted {
+        if (sigma.0 > 0.1 || sigma.1 > 0.1) && !projective {
+            if let Some(off) = feathered_mask(&path, m.inverted, layer_affine, base, bounds, sigma)
+            {
+                let at = Affine::translate((f64::from(off.x), f64::from(off.y)));
+                scene.draw_image(&off.image, at);
+                ctx.offscreen.push(off);
+            }
+        } else if m.inverted {
             scene.fill(Fill::NonZero, base, white, None, bounds);
             scene.push_layer(compose(Compose::DestOut), 1.0, base, bounds);
             scene.fill(Fill::NonZero, layer_affine, white, None, &path);
@@ -132,6 +159,61 @@ fn apply_masks(
         scene.pop_layer();
     }
     scene.pop_layer();
+}
+
+/// Couverture d'un masque à contour progressif : rendue hors écran (repère du canevas) et
+/// floutée sur le GPU.
+fn feathered_mask(
+    path: &vello::kurbo::BezPath,
+    inverted: bool,
+    layer_affine: Affine,
+    base: Affine,
+    bounds: &Rect,
+    sigma: (f64, f64),
+) -> Option<Offscreen> {
+    use vello::kurbo::Shape as _;
+    let (mx, my) = (3.0 * sigma.0 + 2.0, 3.0 * sigma.1 + 2.0);
+    let limit = base.transform_rect_bbox(*bounds);
+    let area = if inverted {
+        limit
+    } else {
+        layer_affine.transform_rect_bbox(path.bounding_box())
+    };
+    let zone = area.inflate(mx, my).intersect(limit.inflate(mx, my));
+    if zone.width() < 1.0 || zone.height() < 1.0 {
+        return None;
+    }
+    let (x0, y0) = (zone.x0.floor(), zone.y0.floor());
+    let (width, height) = ((zone.x1.ceil() - x0) as u32, (zone.y1.ceil() - y0) as u32);
+    let shift = Affine::translate((-x0, -y0));
+    let white = peniko::Color::WHITE;
+    let mut sub = Scene::new();
+    if inverted {
+        // Hors de la comp, le masque inversé couvre tout : marge comprise.
+        let full = Rect::new(0.0, 0.0, f64::from(width), f64::from(height));
+        sub.fill(Fill::NonZero, Affine::IDENTITY, white, None, &full);
+        sub.push_layer(
+            Fill::NonZero,
+            compose(Compose::DestOut),
+            1.0,
+            Affine::IDENTITY,
+            &full,
+        );
+        sub.fill(Fill::NonZero, shift * layer_affine, white, None, path);
+        sub.pop_layer();
+    } else {
+        sub.fill(Fill::NonZero, shift * layer_affine, white, None, path);
+    }
+    Some(Offscreen {
+        scene: sub,
+        x: x0 as i32,
+        y: y0 as i32,
+        width,
+        height,
+        sigma,
+        image: Offscreen::placeholder(width, height),
+        paint: None,
+    })
 }
 
 fn comp_rect(comp: &Composition) -> Rect {
@@ -338,7 +420,16 @@ fn draw_in_space(
                 cx.depth,
             );
             if masked {
-                apply_masks(canvas, &layer.masks, local_t, tempo, a, base, &cx.bounds);
+                apply_masks(
+                    canvas,
+                    &layer.masks,
+                    local_t,
+                    tempo,
+                    a,
+                    base,
+                    &cx.bounds,
+                    ctx,
+                );
             }
         }
         Space::Projected(proj) => {
@@ -363,7 +454,7 @@ fn draw_in_space(
             );
             if masked {
                 let all = Rect::new(-1e6, -1e6, 1e6, 1e6);
-                apply_masks(&mut pc, &layer.masks, local_t, tempo, id, id, &all);
+                apply_masks(&mut pc, &layer.masks, local_t, tempo, id, id, &all, ctx);
             }
             ctx.offscreen.extend(jobs);
         }
