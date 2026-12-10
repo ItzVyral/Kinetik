@@ -207,6 +207,12 @@ impl State {
                 }
             }
         }
+        if let (Some(r), Some(dir)) = (
+            self.renderer.as_mut(),
+            self.doc.path.as_ref().and_then(|p| p.parent()),
+        ) {
+            r.set_project_dir(dir);
+        }
         self.time = 0.0;
         self.playing = false;
         self.work_area = None;

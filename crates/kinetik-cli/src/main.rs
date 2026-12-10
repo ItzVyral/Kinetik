@@ -170,7 +170,11 @@ fn render(project_path: &Path, output: &Path, opts: &RenderOptions<'_>) -> Resul
     let project = kinetik_io::load_project(project_path).map_err(|e| e.to_string())?;
     let (id, c) = pick_comp(&project, opts.comp)?;
     let mut renderer = Renderer::with_system_fonts(opts.system_fonts).map_err(|e| e.to_string())?;
+    renderer.set_project_dir(opts.project_dir);
     render_output(&project, &id, c, &mut renderer, output, opts)?;
+    for e in renderer.expression_errors() {
+        eprintln!("attention : expression : {e}");
+    }
     let missing = renderer.missing_glyphs();
     if !missing.is_empty() {
         let list: String = missing

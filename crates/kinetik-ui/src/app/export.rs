@@ -85,6 +85,7 @@ pub fn export_video(
         .get(comp_id)
         .ok_or_else(|| format!("composition « {comp_id} » introuvable"))?;
     let mut renderer = Renderer::new().map_err(|e| e.to_string())?;
+    renderer.set_project_dir(dir);
     let (w, h) = comp.size;
     let mut settings = H264Settings::new(w, h, comp.fps);
     if let Some(a) = &comp.audio
