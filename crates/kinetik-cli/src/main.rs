@@ -207,6 +207,9 @@ fn render(project_path: &Path, output: &Path, opts: &RenderOptions<'_>) -> Resul
     for e in renderer.expression_errors() {
         eprintln!("attention : expression : {e}");
     }
+    for e in renderer.footage_errors() {
+        eprintln!("attention : {e}");
+    }
     let missing = renderer.missing_glyphs();
     if !missing.is_empty() {
         let list: String = missing

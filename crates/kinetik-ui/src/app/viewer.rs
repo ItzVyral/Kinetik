@@ -566,6 +566,9 @@ fn footer(ui: &mut egui::Ui, s: &mut State) {
             ui.colored_label(Color32::LIGHT_RED, format!("Expression : {e}"))
                 .on_hover_text("La valeur des keyframes est utilisée à la place.");
         }
+        if let Some(e) = s.renderer.as_ref().and_then(|r| r.footage_errors().pop()) {
+            ui.colored_label(Color32::LIGHT_RED, e);
+        }
     });
 }
 
