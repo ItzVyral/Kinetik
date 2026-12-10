@@ -1,0 +1,39 @@
+(
+  version: 1,
+  assets: {
+    "mire": (path: "media/mire.mkv"),
+  },
+  comps: {
+    "main": (
+      name: "Métrage : image exacte, décalage, transform, masque",
+      size: (320, 240),
+      fps: (30, 1),
+      duration: 1.0,
+      bg: "#101014",
+      layers: [
+        (
+          name: "décalée",
+          kind: Footage("mire"),
+          transform: (
+            anchor: (80.0, 45.0),
+            position: (240.0, 180.0),
+            scale: (80.0, 80.0),
+            rotation: -12.0,
+            opacity: 85.0,
+          ),
+          start: -0.25,
+        ),
+        (
+          name: "mire",
+          kind: Footage("mire"),
+          transform: (
+            anchor: (80.0, 45.0),
+            position: (120.0, 80.0),
+            scale: (130.0, 130.0),
+            rotation: 8.0,
+          ),
+        ),
+      ],
+    ),
+  },
+)

@@ -236,6 +236,13 @@ fn layers() {
     golden("layers", "tests/golden/layers.kinetik", 0.0);
 }
 
+/// Métrage : image exacte au temps du calque (mire ffmpeg, compteur d'images incrusté),
+/// décalage `start`, transform et opacité.
+#[test]
+fn footage() {
+    golden("footage", "tests/golden/footage.kinetik", 0.5);
+}
+
 #[test]
 fn text_suki_shippori_mincho() {
     golden("text-suki", "tests/golden/text-suki.kinetik", 0.0);
