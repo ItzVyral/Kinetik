@@ -1,7 +1,7 @@
 //! Calques (`docs/after-effects/01-concepts-fondamentaux.md` §1 et §4).
 
 use crate::TextLayer;
-use crate::{Color, ShapeLayer, Tempo, Transform, resolve_time};
+use crate::{Color, Mask, ShapeLayer, Tempo, Transform, resolve_time};
 use serde::{Deserialize, Serialize};
 
 /// Identifiant stable d'un calque dans sa composition (cible du parentage).
@@ -133,6 +133,9 @@ pub struct Layer {
     pub stretch: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<LayerId>,
+    /// Masques, combinés dans l'ordre (repère du calque).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub masks: Vec<Mask>,
     #[serde(default, skip_serializing_if = "is_default")]
     pub blend: BlendMode,
     #[serde(default, skip_serializing_if = "is_default")]
@@ -155,6 +158,7 @@ impl Layer {
             start_beats: None,
             stretch: 100.0,
             parent: None,
+            masks: Vec::new(),
             blend: BlendMode::Normal,
             switches: Switches::default(),
         }
