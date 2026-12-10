@@ -1,0 +1,18 @@
+[package]
+name = "kinetik-templates"
+description = "Templates de typographie cinétique et assistant « paroles → animation »"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+glam.workspace = true
+kinetik-core.workspace = true
+kinetik-text.workspace = true
+ron.workspace = true
+
+[lints]
+workspace = true

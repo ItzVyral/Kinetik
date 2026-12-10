@@ -2037,6 +2037,7 @@ dependencies = [
  "kinetik-export",
  "kinetik-io",
  "kinetik-render",
+ "kinetik-templates",
  "kinetik-text",
  "ron",
  "skrifa 0.50.0",
@@ -2111,6 +2112,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "kinetik-templates"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "kinetik-core",
+ "kinetik-text",
+ "ron",
+]
+
+[[package]]
 name = "kinetik-text"
 version = "0.1.0"
 dependencies = [
@@ -2137,6 +2148,7 @@ dependencies = [
  "kinetik-export",
  "kinetik-io",
  "kinetik-render",
+ "kinetik-templates",
  "kinetik-text",
  "rfd",
  "ron",
