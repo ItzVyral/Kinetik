@@ -160,6 +160,15 @@ pub enum Effect {
         #[serde(default, skip_serializing_if = "is_default")]
         counterclockwise: bool,
     },
+    /// Contrôle Slider (expressions : `effect("nom")("Slider")`), sans rendu.
+    SliderControl { name: String, value: Property<f64> },
+    /// Contrôle Point (`effect("nom")("Point")`), sans rendu.
+    PointControl {
+        name: String,
+        value: Property<DVec2>,
+    },
+    /// Contrôle Checkbox (`effect("nom")("Checkbox")` : 0 ou 1), sans rendu.
+    CheckboxControl { name: String, value: bool },
 }
 
 /// Combinaison des échos avec le calque (Echo Operator d'AE).

@@ -220,6 +220,13 @@ pub struct Layer {
     /// Cache de piste.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub matte: Option<TrackMatte>,
+    /// Expressions (JavaScript compatible AE, `07-expressions.md`), par chemin de propriété :
+    /// `transform.position`, `transform.anchor`, `transform.scale`, `transform.rotation`,
+    /// `transform.opacity`, `transform.position_z`, `transform.rotation_x`,
+    /// `transform.rotation_y`, `transform.orientation`. La valeur de l'expression remplace celle
+    /// des keyframes (`value` dans l'expression).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub expressions: std::collections::BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "is_default")]
     pub switches: Switches,
 }
@@ -243,6 +250,7 @@ impl Layer {
             masks: Vec::new(),
             effects: Vec::new(),
             matte: None,
+            expressions: Default::default(),
             blend: BlendMode::Normal,
             switches: Switches::default(),
         }
