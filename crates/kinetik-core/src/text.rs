@@ -408,6 +408,16 @@ macro_rules! text_presets {
                     },)*
                 }
             }
+
+            /// Change le départ : en beats si `beats`, sinon en secondes (l'autre unité est effacée).
+            pub fn set_start(&mut self, value: f64, beats: bool) {
+                match self {
+                    $(TextPreset::$variant { start, start_beats, .. } => {
+                        *start = (!beats).then_some(value);
+                        *start_beats = beats.then_some(value);
+                    })*
+                }
+            }
         }
     };
 }
@@ -588,6 +598,34 @@ mod tests {
         assert!(r.offset.is_animated());
         assert_eq!(a.opacity, Some(f0()));
         assert_eq!(a.scale, None);
+    }
+
+    #[test]
+    fn preset_start_switches_unit() {
+        let mut p = TextPreset::Rise {
+            start: Some(0.5),
+            start_beats: None,
+            stagger: None,
+            stagger_beats: None,
+            duration: None,
+            duration_beats: None,
+            order: StaggerOrder::default(),
+            curve: StaggerCurve::default(),
+            seed: 0,
+            distance: None,
+            blur: None,
+            skew: None,
+        };
+        p.set_start(2.0, true);
+        assert_eq!(
+            (p.timing().start, p.timing().start_beats),
+            (None, Some(2.0))
+        );
+        p.set_start(1.25, false);
+        assert_eq!(
+            (p.timing().start, p.timing().start_beats),
+            (Some(1.25), None)
+        );
     }
 
     #[test]
