@@ -136,6 +136,17 @@ Docs : `docs/engine/format-projet.md` (métrage), `docs/after-effects/01-concept
 - [ ] Frame blending pour adoucir les changements de vitesse.
 **Acceptation :** une rampe de vitesse posée sur un temps reste calée sur la grille quand on change le BPM.
 
+## Phase 15 — Détourage, tracking et IA
+- [ ] ⭐ Roto Brush : coup de pinceau sur une image, propagation aux suivantes.
+- [ ] Tracking de points (position, échelle, rotation) pour coller texte, formes et effets sur un sujet.
+- [ ] Tracking planaire (remplacer un écran, une affiche).
+- [ ] Stabilisation, et ajout de tremblé caméra réaliste.
+- [ ] Carte de profondeur générée (profondeur de champ, parallaxe 2,5D d'une image).
+- [ ] Agrandissement IA (720p → 1080p / 4K).
+- [ ] Suppression d'objet ou de texte incrusté (type Content-Aware Fill).
+- [ ] Remplacement de ciel ou de fond à partir d'un masque.
+**Acceptation :** un cœur suit la tête de Marin sur un plan de 3 s sans glissement visible.
+
 ---
 
 ## Journal des décisions
