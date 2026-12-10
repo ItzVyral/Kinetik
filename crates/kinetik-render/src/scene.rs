@@ -1486,9 +1486,19 @@ fn layer_size(project: &Project, comp: &Composition, layer: &Layer) -> (f64, f64
     let (w, h) = match &layer.kind {
         LayerKind::Solid(s) => s.size.unwrap_or(comp.size),
         LayerKind::Comp(id) => project.comps.get(id).map_or(comp.size, |c| c.size),
+        LayerKind::Footage(id) => footage_size(project, comp, id),
         _ => comp.size,
     };
     (f64::from(w), f64::from(h))
+}
+
+/// Taille d'un métrage : celle de son asset, sinon celle de la comp.
+fn footage_size(project: &Project, comp: &Composition, asset: &str) -> (u32, u32) {
+    project
+        .assets
+        .get(asset)
+        .and_then(|a| a.size)
+        .unwrap_or(comp.size)
 }
 
 /// Effet `Turbulence` : la tuile de bruit répétée remplit la boîte du calque.
@@ -1632,6 +1642,10 @@ pub fn layer_bounds(
             Some(Rect::new(0.0, 0.0, f64::from(w), f64::from(h)))
         }
         LayerKind::Comp(id) => project.comps.get(id).map(comp_rect),
+        LayerKind::Footage(id) => {
+            let (w, h) = footage_size(project, comp, id);
+            Some(Rect::new(0.0, 0.0, f64::from(w), f64::from(h)))
+        }
         LayerKind::Shape(shape) => evaluate_shape(shape, local_t, tempo)
             .iter()
             .map(|op| {
@@ -1842,6 +1856,34 @@ mod tests {
         assert_eq!(
             to_peniko(Color::linear(2.0, -1.0, 0.5, 1.0), 3.0).components[3],
             1.0
+        );
+    }
+
+    /// La boîte d'un calque métrage est celle de son asset (taille de la comp sinon) : sans elle,
+    /// les effets hors écran (flous, caches) ne dessinaient rien.
+    #[test]
+    fn footage_bounds_use_asset_size() {
+        use kinetik_core::{Asset, FrameRate};
+        let comp = Composition::new("c", (1080, 1920), FrameRate(30, 1), 1.0);
+        let mut project = Project::new();
+        project.assets.insert(
+            "v".into(),
+            Asset {
+                path: "v.mp4".into(),
+                sha256: None,
+                size: Some((1920, 1080)),
+            },
+        );
+        let mut fonts = FontDb::bundled_only().unwrap();
+        let l = Layer::new("v", LayerKind::Footage("v".into()));
+        assert_eq!(
+            layer_bounds(&project, &comp, &l, 0.0, &mut fonts),
+            Some(Rect::new(0.0, 0.0, 1920.0, 1080.0))
+        );
+        let other = Layer::new("w", LayerKind::Footage("absent".into()));
+        assert_eq!(
+            layer_bounds(&project, &comp, &other, 0.0, &mut fonts),
+            Some(Rect::new(0.0, 0.0, 1080.0, 1920.0))
         );
     }
 
