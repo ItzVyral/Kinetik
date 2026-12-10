@@ -1,6 +1,9 @@
 //! Encodage vidéo par **ffmpeg en sous-processus** : images RGBA brutes sur stdin
 //! (`docs/after-effects/06-motion-blur-rendu.md` §4, `docs/engine/architecture.md`).
 //!
+//! Formats ([`Codec`]) : H.264 (MP4), ProRes 4444 avec alpha 10 bits (MOV, audio PCM), VP9 avec
+//! alpha (WebM, audio Opus), GIF (palette calculée sur la vidéo, tramage Sierra).
+//!
 //! H.264 : CRF 16, `yuv420p`, `-tune animation`, matrice BT.709 en plage TV avec les métadonnées
 //! de couleur correspondantes (sinon les lecteurs supposent BT.601 et les couleurs dérivent).
 //! Les métadonnées sont posées par le filtre `setparams` : ffmpeg ≥ 7 ignore `-color_trc` &c. en
@@ -60,12 +63,45 @@ impl AudioTrack {
     }
 }
 
-/// Réglages d'encodage H.264.
+/// Format d'export vidéo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Codec {
+    /// H.264, MP4 (réseaux sociaux).
+    #[default]
+    H264,
+    /// ProRes 4444 avec alpha, MOV (montage, compositing).
+    ProRes4444,
+    /// VP9 avec alpha, WebM (web, OBS, incrustations).
+    Vp9Alpha,
+    /// GIF animé (partage rapide), sans audio.
+    Gif,
+}
+
+impl Codec {
+    /// Format d'après l'extension du fichier de sortie.
+    pub fn from_extension(ext: &str) -> Option<Self> {
+        Some(match ext.to_ascii_lowercase().as_str() {
+            "mp4" | "m4v" => Codec::H264,
+            "mov" => Codec::ProRes4444,
+            "webm" => Codec::Vp9Alpha,
+            "gif" => Codec::Gif,
+            _ => return None,
+        })
+    }
+
+    /// Vrai si le format conserve la transparence.
+    pub fn has_alpha(self) -> bool {
+        matches!(self, Codec::ProRes4444 | Codec::Vp9Alpha | Codec::Gif)
+    }
+}
+
+/// Réglages d'encodage.
 #[derive(Debug, Clone, PartialEq)]
-pub struct H264Settings {
+pub struct VideoSettings {
     pub width: u32,
     pub height: u32,
     pub fps: FrameRate,
+    pub codec: Codec,
     /// Qualité constante (0 = sans perte, 16 = défaut Kinetik).
     pub crf: u8,
     pub preset: String,
@@ -73,12 +109,16 @@ pub struct H264Settings {
     pub audio: Option<AudioTrack>,
 }
 
-impl H264Settings {
+/// Ancien nom de [`VideoSettings`].
+pub type H264Settings = VideoSettings;
+
+impl VideoSettings {
     pub fn new(width: u32, height: u32, fps: FrameRate) -> Self {
         Self {
             width,
             height,
             fps,
+            codec: Codec::H264,
             crf: 16,
             preset: "medium".into(),
             audio: None,
@@ -109,7 +149,7 @@ impl H264Settings {
             s("-i"),
             s("-"),
         ];
-        match &self.audio {
+        match self.audio.as_ref().filter(|_| self.codec != Codec::Gif) {
             Some(audio) => {
                 a.extend([
                     s("-ss"),
@@ -122,34 +162,78 @@ impl H264Settings {
                     s("1:a:0"),
                     s("-af"),
                     audio.filter(),
-                    s("-c:a"),
-                    s("aac"),
-                    s("-b:a"),
-                    format!("{}k", audio.bitrate_kbps),
                     s("-ar"),
                     s("48000"),
                 ]);
+                a.extend(match self.codec {
+                    Codec::ProRes4444 => vec![s("-c:a"), s("pcm_s16le")],
+                    Codec::Vp9Alpha => vec![s("-c:a"), s("libopus"), s("-b:a"), s("192k")],
+                    _ => vec![
+                        s("-c:a"),
+                        s("aac"),
+                        s("-b:a"),
+                        format!("{}k", audio.bitrate_kbps),
+                    ],
+                });
             }
             None => a.push(s("-an")),
         }
-        a.extend([
-            s("-vf"),
-            s(
-                "pad=ceil(iw/2)*2:ceil(ih/2)*2,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,\
-               setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv",
-            ),
-            s("-c:v"),
-            s("libx264"),
-            s("-preset"),
-            self.preset.clone(),
-            s("-crf"),
-            self.crf.to_string(),
-            s("-tune"),
-            s("animation"),
-            s("-movflags"),
-            s("+faststart"),
-            output.to_string_lossy().into_owned(),
-        ]);
+        let bt709 = "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709";
+        match self.codec {
+            Codec::H264 => a.extend([
+                s("-vf"),
+                format!(
+                    "pad=ceil(iw/2)*2:ceil(ih/2)*2,scale=out_color_matrix=bt709:out_range=tv,\
+                     format=yuv420p,{bt709}:range=tv"
+                ),
+                s("-c:v"),
+                s("libx264"),
+                s("-preset"),
+                self.preset.clone(),
+                s("-crf"),
+                self.crf.to_string(),
+                s("-tune"),
+                s("animation"),
+                s("-movflags"),
+                s("+faststart"),
+            ]),
+            Codec::ProRes4444 => a.extend([
+                s("-vf"),
+                format!("scale=out_color_matrix=bt709,format=yuva444p10le,{bt709}"),
+                s("-c:v"),
+                s("prores_ks"),
+                s("-profile:v"),
+                s("4"),
+                s("-vendor"),
+                s("apl0"),
+                s("-alpha_bits"),
+                s("16"),
+            ]),
+            Codec::Vp9Alpha => a.extend([
+                s("-vf"),
+                format!("scale=out_color_matrix=bt709,format=yuva420p,{bt709}"),
+                s("-c:v"),
+                s("libvpx-vp9"),
+                s("-b:v"),
+                s("0"),
+                s("-crf"),
+                (u32::from(self.crf) + 14).min(63).to_string(),
+                s("-row-mt"),
+                s("1"),
+                s("-auto-alt-ref"),
+                s("0"),
+            ]),
+            Codec::Gif => a.extend([
+                s("-filter_complex"),
+                s(
+                    "[0:v]split[a][b];[a]palettegen=reserve_transparent=1:stats_mode=diff[p];\
+                   [b][p]paletteuse=dither=sierra2_4a:alpha_threshold=128",
+                ),
+                s("-loop"),
+                s("0"),
+            ]),
+        }
+        a.push(output.to_string_lossy().into_owned());
         a
     }
 }
@@ -213,14 +297,14 @@ impl std::error::Error for FfmpegError {}
 pub struct FfmpegEncoder {
     child: Child,
     stdin: Option<ChildStdin>,
-    settings: H264Settings,
+    settings: VideoSettings,
     output: PathBuf,
     frames: u64,
 }
 
 impl FfmpegEncoder {
     /// Lance ffmpeg (exécutable `ffmpeg` du `PATH`, ou `KINETIK_FFMPEG`).
-    pub fn spawn(output: impl AsRef<Path>, settings: H264Settings) -> Result<Self, FfmpegError> {
+    pub fn spawn(output: impl AsRef<Path>, settings: VideoSettings) -> Result<Self, FfmpegError> {
         let output = output.as_ref().to_owned();
         let exe = std::env::var_os("KINETIK_FFMPEG").unwrap_or_else(|| "ffmpeg".into());
         let mut child = Command::new(exe)

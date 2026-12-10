@@ -160,3 +160,64 @@ fn audio_is_cut_faded_and_in_sync() {
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// Décode la première image d'une vidéo en RGBA (décodeur libvpx pour l'alpha du VP9).
+fn first_frame_rgba(path: &std::path::Path, w: u32, h: u32, vp9: bool) -> Vec<u8> {
+    let mut cmd = Command::new("ffmpeg");
+    cmd.args(["-v", "error"]);
+    if vp9 {
+        cmd.args(["-c:v", "libvpx-vp9"]);
+    }
+    let out = cmd
+        .arg("-i")
+        .arg(path)
+        .args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "-"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(out.stdout.len(), (w * h * 4) as usize);
+    out.stdout
+}
+
+/// ProRes 4444, VP9 et GIF gardent la transparence : moitié gauche vide, moitié droite orange.
+#[test]
+fn alpha_codecs_keep_transparency() {
+    use kinetik_export::{Codec, VideoSettings};
+    let (w, h) = (64, 32);
+    for (codec, ext, pix, tolerance) in [
+        (Codec::ProRes4444, "mov", "prores,yuva444p12le", 3),
+        (Codec::Vp9Alpha, "webm", "vp9,yuv420p", 12),
+        (Codec::Gif, "gif", "gif,bgra", 24),
+    ] {
+        let path = std::env::temp_dir().join(format!("kinetik-alpha-{}.{ext}", std::process::id()));
+        let mut s = VideoSettings::new(w, h, FrameRate::FPS_30);
+        s.codec = codec;
+        let mut enc = FfmpegEncoder::spawn(&path, s).unwrap();
+        for _ in 0..6 {
+            let mut img = Image::new(w, h);
+            for (i, p) in img.pixels.chunks_exact_mut(4).enumerate() {
+                if i as u32 % w >= w / 2 {
+                    p.copy_from_slice(&[255, 128, 0, 255]);
+                }
+            }
+            enc.write_frame(&img).unwrap();
+        }
+        assert_eq!(enc.finish().unwrap(), 6, "{ext}");
+        assert_eq!(probe(&path, "stream=codec_name,pix_fmt"), pix, "{ext}");
+        let rgba = first_frame_rgba(&path, w, h, codec == Codec::Vp9Alpha);
+        let at = |x: u32, y: u32| {
+            let i = ((y * w + x) * 4) as usize;
+            [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]]
+        };
+        assert!(at(8, 16)[3] < 8, "{ext} : vide {:?}", at(8, 16));
+        let o = at(48, 16);
+        for (got, want) in o.iter().zip([255u8, 128, 0, 255]) {
+            assert!(got.abs_diff(want) <= tolerance, "{ext} : orange {o:?}");
+        }
+        std::fs::remove_file(&path).unwrap();
+    }
+}
