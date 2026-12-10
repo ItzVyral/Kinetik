@@ -54,10 +54,23 @@ fn blend_mode(b: BlendMode) -> PenikoBlend {
         BlendMode::Saturation => Mix::Saturation,
         BlendMode::Color => Mix::Color,
         BlendMode::Luminosity => Mix::Luminosity,
+        // Stencil / Silhouette : composition seule ; modes calculés sur le GPU (`gpu_blend`) :
+        // le calque y arrive déjà fusionné.
         BlendMode::StencilAlpha
         | BlendMode::StencilLuma
         | BlendMode::SilhouetteAlpha
-        | BlendMode::SilhouetteLuma => Mix::Normal,
+        | BlendMode::SilhouetteLuma
+        | BlendMode::LinearBurn
+        | BlendMode::LinearDodge
+        | BlendMode::VividLight
+        | BlendMode::LinearLight
+        | BlendMode::PinLight
+        | BlendMode::HardMix
+        | BlendMode::Subtract
+        | BlendMode::Divide
+        | BlendMode::DarkerColor
+        | BlendMode::LighterColor
+        | BlendMode::Dissolve => Mix::Normal,
     };
     let compose = match b {
         BlendMode::Add => Compose::Plus,
@@ -220,6 +233,7 @@ fn feathered_mask(
         image: Offscreen::placeholder(width, height),
         paint: None,
         luma: None,
+        blend: None,
     })
 }
 
@@ -237,8 +251,51 @@ fn layer_is_drawn(layer: &Layer, comp: &Composition, t: f64, any_solo: bool) -> 
         )
 }
 
+/// Indice d'un mode de fusion calculé sur le GPU (`blend.wgsl`), absent si Vello le fait.
+fn gpu_blend(b: BlendMode) -> Option<u32> {
+    Some(match b {
+        BlendMode::LinearBurn => 0,
+        BlendMode::LinearDodge => 1,
+        BlendMode::VividLight => 2,
+        BlendMode::LinearLight => 3,
+        BlendMode::PinLight => 4,
+        BlendMode::HardMix => 5,
+        BlendMode::Subtract => 6,
+        BlendMode::Divide => 7,
+        BlendMode::DarkerColor => 8,
+        BlendMode::LighterColor => 9,
+        BlendMode::Dissolve => 10,
+        _ => return None,
+    })
+}
+
+/// Calque à dessiner : son repère et son éventuel cache de piste.
+#[derive(Clone, Copy)]
+struct Entry<'a> {
+    index: usize,
+    layer: &'a Layer,
+    space: Space,
+    matte: Option<(&'a Layer, Space, bool, MatteMode)>,
+}
+
+impl Entry<'_> {
+    /// Même calque, repère décalé dans le canevas (rendu hors écran).
+    fn shifted(self, shift: Affine) -> Self {
+        let s = |sp: Space| match sp {
+            Space::Flat(a) => Space::Flat(shift * a),
+            p @ Space::Projected(_) => p,
+        };
+        Self {
+            space: s(self.space),
+            matte: self.matte.map(|(l, sp, a, m)| (l, s(sp), a, m)),
+            ..self
+        }
+    }
+}
+
 /// Dessine `comp` à l'instant `t`. Motion blur : les calques dont le switch est actif sont
-/// évalués à `t + delta` (sous-image dans la fenêtre d'obturation), les autres à `t`.
+/// évalués à `t + delta` (sous-image dans la fenêtre d'obturation), les autres à `t`. `bg` : fond
+/// à dessiner sous les calques (comp racine).
 #[allow(clippy::too_many_arguments, reason = "contexte de rendu d'une comp")]
 fn build_comp(
     project: &Project,
@@ -278,18 +335,9 @@ fn build_comp(
         .rev()
         .filter(|&i| layer_is_drawn(&comp.layers[i], comp, t, any_solo) && !implicit_matte(i))
         .collect();
-    let three_d = drawn.iter().any(|&i| comp.layers[i].switches.three_d);
+    let three_d = comp.layers.iter().any(|l| l.switches.three_d);
     let camera_now = three_d.then(|| active_camera(comp, t, &world_now));
     let camera_later = three_d.then(|| active_camera(comp, t + delta, &world_later));
-    let cx = CompCtx {
-        project,
-        comp,
-        t,
-        delta,
-        base,
-        bounds,
-        depth,
-    };
     let space_of = |i: usize| {
         let l = &comp.layers[i];
         let cam = if blurs(l) { camera_later } else { camera_now };
@@ -313,49 +361,134 @@ fn build_comp(
             );
         (j != i).then(|| (source, space_of(j), active, m.mode))
     };
+    let entries: Vec<Entry<'_>> = drawn
+        .iter()
+        .map(|&i| Entry {
+            index: i,
+            layer: &comp.layers[i],
+            space: space_of(i),
+            matte: matte_of(i),
+        })
+        .collect();
+    let cx = CompCtx {
+        project,
+        comp,
+        t,
+        delta,
+        base,
+        bounds,
+        depth,
+    };
+    let bg = (depth == 0).then_some(comp.bg);
+    draw_layers(&cx, &entries, bg, scene, ctx);
+}
+
+/// Dessine des calques de bas en haut (fond `bg` dessous). Un mode de fusion calculé sur le GPU
+/// (le plus haut d'abord) reçoit en arrière-plan le rendu de tout ce qui est dessous.
+fn draw_layers(
+    cx: &CompCtx<'_>,
+    entries: &[Entry<'_>],
+    bg: Option<Color>,
+    scene: &mut dyn Canvas,
+    ctx: &mut TextCtx<'_>,
+) {
+    let custom = entries
+        .iter()
+        .rposition(|e| gpu_blend(e.layer.blend).is_some());
+    if let Some(k) = custom.filter(|_| !scene.is_projective()) {
+        let e = entries[k];
+        let zone = cx.base.transform_rect_bbox(cx.bounds);
+        let zone = if cx.depth == 0 {
+            zone.intersect(ctx.out)
+        } else {
+            zone
+        };
+        if zone.width() >= 1.0 && zone.height() >= 1.0 {
+            let (x0, y0) = (zone.x0.floor(), zone.y0.floor());
+            let (width, height) = ((zone.x1.ceil() - x0) as u32, (zone.y1.ceil() - y0) as u32);
+            let shift = Affine::translate((-x0, -y0));
+            let shifted = CompCtx {
+                base: shift * cx.base,
+                ..*cx
+            };
+            let below: Vec<Entry<'_>> = entries[..k].iter().map(|e| e.shifted(shift)).collect();
+            let mut backdrop = Scene::new();
+            draw_layers(&shifted, &below, bg, &mut backdrop, ctx);
+            let mut plain = e.layer.clone();
+            plain.blend = BlendMode::Normal;
+            let mut source = Scene::new();
+            let one = Entry {
+                layer: &plain,
+                ..e.shifted(shift)
+            };
+            draw_entry(&shifted, one.layer, one.space, one.matte, &mut source, ctx);
+            let image = Offscreen::placeholder(width, height);
+            scene.draw_image(&image, Affine::translate((x0, y0)));
+            ctx.offscreen.push(Offscreen {
+                scene: source,
+                x: x0 as i32,
+                y: y0 as i32,
+                width,
+                height,
+                sigma: (0.0, 0.0),
+                image,
+                paint: None,
+                luma: None,
+                blend: gpu_blend(e.layer.blend).map(|mode| BlendJob {
+                    mode,
+                    seed: (e.index as u32).wrapping_mul(2_654_435_761),
+                    backdrop,
+                }),
+            });
+            draw_layers(cx, &entries[k + 1..], None, scene, ctx);
+            return;
+        }
+    }
+    if let Some(c) = bg {
+        scene.fill(Fill::NonZero, cx.base, to_peniko(c, 1.0), None, &cx.bounds);
+    }
     let mut k = 0;
-    while k < drawn.len() {
-        let i = drawn[k];
-        if !comp.layers[i].switches.three_d || camera_now.is_none() {
-            draw_entry(&cx, &comp.layers[i], space_of(i), matte_of(i), scene, ctx);
+    while k < entries.len() {
+        let e = entries[k];
+        if !matches!(e.space, Space::Projected(_)) {
+            draw_entry(cx, e.layer, e.space, e.matte, scene, ctx);
             k += 1;
             continue;
-        };
+        }
         // Calques 3D consécutifs : triés ensemble en profondeur (un calque 2D les sépare).
-        let mut run = Vec::new();
-        while k < drawn.len() && comp.layers[drawn[k]].switches.three_d {
-            run.push(drawn[k]);
+        let mut run: Vec<(Entry<'_>, Projection)> = Vec::new();
+        while let Some(e) = entries.get(k)
+            && let Space::Projected(p) = e.space
+        {
+            run.push((*e, p));
             k += 1;
         }
-        let projs: Vec<Projection> = run
-            .iter()
-            .filter_map(|&i| match space_of(i) {
-                Space::Projected(p) => Some(p),
-                Space::Flat(_) => None,
-            })
-            .collect();
         let rects: Vec<Rect> = run
             .iter()
-            .map(|&i| {
-                let tl = cx.layer_time(&comp.layers[i]);
-                layer_bounds(project, comp, &comp.layers[i], tl, ctx.fonts)
-                    .unwrap_or(Rect::new(0.0, 0.0, 1.0, 1.0))
+            .map(|(e, _)| {
+                layer_bounds(
+                    cx.project,
+                    cx.comp,
+                    e.layer,
+                    cx.layer_time(e.layer),
+                    ctx.fonts,
+                )
+                .unwrap_or(Rect::new(0.0, 0.0, 1.0, 1.0))
             })
             .collect();
-        let planes: Vec<Plane> = projs
+        let planes: Vec<Plane> = run
             .iter()
             .zip(&rects)
-            .map(|(p, r)| Plane::new(p, *r))
+            .map(|((_, p), r)| Plane::new(p, *r))
             .collect();
-        let screen: Vec<Option<Rect>> = projs
+        let screen: Vec<Option<Rect>> = run
             .iter()
             .zip(&rects)
-            .map(|(p, r)| p.rect_bbox(*r))
+            .map(|((_, p), r)| p.rect_bbox(*r))
             .collect();
         for j in depth_order(&planes, &screen) {
-            let i = run[j];
-            let space = Space::Projected(projs[j]);
-            draw_entry(&cx, &comp.layers[i], space, matte_of(i), scene, ctx);
+            let (e, _) = run[j];
+            draw_entry(cx, e.layer, e.space, e.matte, scene, ctx);
         }
     }
 }
@@ -459,6 +592,7 @@ fn luma_offscreen(
         image: Offscreen::placeholder(width, height),
         paint: None,
         luma: Some(inverted),
+        blend: None,
     })
 }
 
@@ -673,6 +807,27 @@ pub struct Offscreen {
     pub paint: Option<PaintJob>,
     /// Cache de luminance (inversé si `true`) : la luminance du rendu devient son alpha.
     pub luma: Option<bool>,
+    /// Fusion avec l'arrière-plan (`blend.wgsl`) : `scene` est alors le calque seul.
+    pub blend: Option<BlendJob>,
+}
+
+/// Mode de fusion calculé sur le GPU : l'arrière-plan (calques de la comp en dessous) et le
+/// calque sont rendus à part puis combinés.
+pub struct BlendJob {
+    /// Indice du mode dans `blend.wgsl`.
+    pub mode: u32,
+    /// Graine de Dissolve.
+    pub seed: u32,
+    pub backdrop: Scene,
+}
+
+impl std::fmt::Debug for BlendJob {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BlendJob")
+            .field("mode", &self.mode)
+            .field("seed", &self.seed)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Dégradé d'un remplissage en perspective, évalué par pixel sur la couverture de la forme
@@ -809,6 +964,7 @@ fn offscreen_layer(
         image: Offscreen::placeholder(width, height),
         paint: None,
         luma: None,
+        blend: None,
     })
 }
 
@@ -1085,13 +1241,6 @@ pub fn build_scene_at(
     missing: &mut Vec<char>,
 ) -> Frame {
     let mut scene = Scene::new();
-    scene.fill(
-        Fill::NonZero,
-        Affine::IDENTITY,
-        to_peniko(comp.bg, 1.0),
-        None,
-        &comp_rect(comp),
-    );
     let mut offscreen = Vec::new();
     let mut ctx = TextCtx {
         fonts,

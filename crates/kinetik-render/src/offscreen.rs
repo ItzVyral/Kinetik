@@ -14,6 +14,8 @@ struct Slot {
     height: u32,
     /// Sortie de Vello (RGBA8 non prémultiplié).
     target: wgpu::TextureView,
+    /// Second rendu Vello (calque d'une fusion, l'arrière-plan allant dans `target`).
+    second: wgpu::TextureView,
     /// Après la passe horizontale (RGBA16F prémultiplié).
     mid: wgpu::TextureView,
     /// Résultat (RGBA8 non prémultiplié), copié par Vello dans son atlas d'images.
@@ -26,6 +28,7 @@ pub(crate) struct Blur {
     vertical: wgpu::ComputePipeline,
     paint: wgpu::ComputePipeline,
     luma: wgpu::ComputePipeline,
+    blend: wgpu::ComputePipeline,
     slots: Vec<Slot>,
 }
 
@@ -113,6 +116,7 @@ impl Blur {
             vertical: pipeline(device, include_str!("blur_v.wgsl"), "vertical"),
             paint: pipeline(device, include_str!("paint.wgsl"), "paint"),
             luma: pipeline(device, include_str!("luma.wgsl"), "luma"),
+            blend: pipeline(device, include_str!("blend.wgsl"), "blend"),
             slots: Vec::new(),
         }
     }
@@ -135,6 +139,12 @@ impl Blur {
                 width: size.0,
                 height: size.1,
                 target: view(texture(
+                    device,
+                    size,
+                    wgpu::TextureFormat::Rgba8Unorm,
+                    U::STORAGE_BINDING | U::TEXTURE_BINDING,
+                )),
+                second: view(texture(
                     device,
                     size,
                     wgpu::TextureFormat::Rgba8Unorm,
@@ -234,6 +244,73 @@ impl Blur {
             let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("kinetik-offscreen"),
             });
+            if let Some(job) = &off.blend {
+                // Le calque est déjà dans `target` ; l'arrière-plan va dans `second`.
+                renderer
+                    .render_to_texture(
+                        device,
+                        queue,
+                        &job.backdrop,
+                        &slot.second,
+                        &RenderParams {
+                            base_color: PenikoColor::TRANSPARENT,
+                            width: size.0,
+                            height: size.1,
+                            antialiasing_method: AaConfig::Area,
+                        },
+                    )
+                    .map_err(|e| GpuError::Vello(e.to_string()))?;
+                let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("kinetik-blend-params"),
+                    size: 16,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                let mut b = [0u8; 16];
+                b[0..4].copy_from_slice(&job.mode.to_le_bytes());
+                b[4..8].copy_from_slice(&job.seed.to_le_bytes());
+                queue.write_buffer(&uniform, 0, &b);
+                let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("kinetik-blend"),
+                    layout: &self.blend.get_bind_group_layout(0),
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(&slot.second),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::TextureView(&slot.target),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: wgpu::BindingResource::TextureView(&slot.out_view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 3,
+                            resource: uniform.as_entire_binding(),
+                        },
+                    ],
+                });
+                {
+                    let mut pass =
+                        encoder.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
+                    pass.set_pipeline(&self.blend);
+                    pass.set_bind_group(0, &group, &[]);
+                    pass.dispatch_workgroups(size.0.div_ceil(16), size.1.div_ceil(16), 1);
+                }
+                queue.submit([encoder.finish()]);
+                renderer.override_image(
+                    &off.image,
+                    Some(wgpu::TexelCopyTextureInfoBase {
+                        texture: slot.out.clone(),
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    }),
+                );
+                continue;
+            }
             let pass = if let Some(inverted) = off.luma {
                 let buffer = device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some("kinetik-luma-params"),
