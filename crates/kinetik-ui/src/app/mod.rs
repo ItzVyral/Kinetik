@@ -474,7 +474,7 @@ impl State {
         let prefetch = self.prefetch.get_or_insert_with(|| {
             let workers = kinetik_render::parallel::default_threads()
                 .saturating_sub(1)
-                .clamp(1, 6);
+                .max(1);
             frames::Prefetch::new(renderer, &gpu.device, workers)
         });
         if prefetch.workers() == 0 {

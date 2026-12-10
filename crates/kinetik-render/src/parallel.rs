@@ -8,19 +8,42 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
 
-/// Nombre de fils de rendu : `KINETIK_RENDER_THREADS`, sinon les cœurs disponibles (8 au plus :
-/// au-delà, le GPU sature et la mémoire des cibles grossit pour rien).
+/// Mémoire (GPU comprise : sur un APU elle est prise dans la RAM) réservée par fil de rendu
+/// supplémentaire : cibles, tampons de Vello, rendus hors écran (≈ 500 Mio mesurés sur
+/// NIGHT DANCER en 1080p).
+const BYTES_PER_THREAD: u64 = 768 << 20;
+
+/// Mémoire disponible (`MemAvailable` de `/proc/meminfo`), si connue.
+fn available_memory() -> Option<u64> {
+    let info = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let line = info.lines().find(|l| l.starts_with("MemAvailable:"))?;
+    let kib: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
+    Some(kib * 1024)
+}
+
+/// Nombre de fils de rendu : `KINETIK_RENDER_THREADS`, sinon les cœurs disponibles, 4 au plus
+/// (au-delà le GPU sature : le rendu des effets y est le goulot), et autant que la mémoire libre
+/// le permet (un fil de plus ≈ [`BYTES_PER_THREAD`]).
 pub fn default_threads() -> usize {
-    std::env::var("KINETIK_RENDER_THREADS")
+    if let Some(n) = std::env::var("KINETIK_RENDER_THREADS")
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
         .filter(|&n| n > 0)
-        .unwrap_or_else(|| {
-            std::thread::available_parallelism()
-                .map(std::num::NonZero::get)
-                .unwrap_or(1)
-                .min(8)
-        })
+    {
+        return n;
+    }
+    let cores = std::thread::available_parallelism()
+        .map(std::num::NonZero::get)
+        .unwrap_or(1)
+        .min(4);
+    let by_memory = available_memory().map_or(cores, |b| {
+        // Le premier fil existe déjà (moteur de l'appelant) ; on garde 1 Gio de marge.
+        let spare = b.saturating_sub(1 << 30) / BYTES_PER_THREAD;
+        usize::try_from(spare)
+            .unwrap_or(usize::MAX)
+            .saturating_add(1)
+    });
+    cores.min(by_memory).max(1)
 }
 
 /// Rend `comp_id` aux instants `times` (résolution `scale`) avec `threads` fils et appelle
