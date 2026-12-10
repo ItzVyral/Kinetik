@@ -332,3 +332,34 @@ fn preset_kinetic_hit() {
         0.82,
     );
 }
+
+/// Assistant en 9:16 (vidéo promo, Reels) : héros sur toute la largeur, soutiens empilés,
+/// décors en bas. Le projet est généré à chaque fois (l'assistant fait partie du rendu testé).
+#[test]
+fn assistant_portrait() {
+    let root = root();
+    let dir = root.join("target/golden-portrait");
+    std::fs::create_dir_all(&dir).unwrap();
+    let lyrics = dir.join("paroles.txt");
+    std::fs::write(&lyrics, "KINETIK\nTYPE ON THE BEAT\n音に合わせて\n").unwrap();
+    let project = dir.join("portrait.kinetik");
+    let status = Command::new(env!("CARGO_BIN_EXE_kinetik-cli"))
+        .arg("assistant")
+        .arg("--lyrics")
+        .arg(&lyrics)
+        .args([
+            "--template",
+            "editorial-night",
+            "--seconds",
+            "8",
+            "--bpm",
+            "120",
+        ])
+        .args(["--size", "1080x1920", "--title", "KINETIK", "-o"])
+        .arg(&project)
+        .stderr(std::process::Stdio::null())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    golden("assistant-portrait", project.to_str().unwrap(), 3.4);
+}
