@@ -144,7 +144,9 @@ impl Decoder {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        let mut child = cmd.spawn().map_err(|e| format!("ffmpeg introuvable : {e}"))?;
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("ffmpeg introuvable : {e}"))?;
         let stdout = child
             .stdout
             .take()
@@ -325,7 +327,10 @@ impl FootageStore {
 
     /// Erreurs rencontrées (média introuvable, ffmpeg absent…), sans doublon.
     pub fn errors(&self) -> Vec<String> {
-        self.inner.lock().map(|s| s.errors.clone()).unwrap_or_default()
+        self.inner
+            .lock()
+            .map(|s| s.errors.clone())
+            .unwrap_or_default()
     }
 }
 
