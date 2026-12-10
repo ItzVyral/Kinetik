@@ -98,6 +98,10 @@ reste modifiable : chaque scène est une précomposition, qu'un clic ouvre dans 
 - Pour créer des calques : **Ctrl+Alt+Maj+T** (texte), **Ctrl+Y** (solide),
   **Ctrl+Alt+Maj+Y** (nul). Les formes passent par l'outil forme (**Q**) ou la plume (**G**).
   Un SVG s'importe en calque de forme par **Fichier › Importer un SVG**.
+- Les vidéos et images sont des calques **métrage** (`Footage` dans le `.kinetik`, voir
+  `docs/engine/format-projet.md`), décodés par ffmpeg à l'image près : on peut y poser
+  transforms, keyframes, flous, Glow et motion blur, comme sur tout calque. Pour l'instant, ils
+  se créent dans le fichier projet ; l'import par l'interface viendra ensuite.
 - Pour animer une propriété : cliquez sur le chronomètre d'une propriété, déplacez la tête de
   lecture, puis modifiez la valeur. **F9** applique un Easy Ease et **Maj+F3** ouvre le Graph
   editor.
