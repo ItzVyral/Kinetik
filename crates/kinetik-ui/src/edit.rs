@@ -6,7 +6,7 @@
 use crate::props::{Animated, PropId};
 use glam::DVec2;
 use kinetik_core::{
-    Color, Composition, Ease, Keyframe, Layer, LayerKind, LineCap, LineJoin, Path, Project,
+    Color, Composition, Ease, EasingFn, Keyframe, Layer, LayerKind, LineCap, LineJoin, Path, Project,
     Property, ShapeGroup, ShapeItem, ShapeLayer, SolidLayer, Tempo, TextAlign, TextAnimator,
     TextLayer, TextPreset, Transform,
 };
@@ -194,6 +194,71 @@ pub fn place_clip(
         );
     }
     Some(insert_layer(comp, layer))
+}
+
+/// Active (ou retire) le remappage temporel d'un calque métrage ou précomp (Ctrl+Alt+T,
+/// comme AE) : deux keyframes, au début et à la fin du calque, qui reproduisent la vitesse
+/// normale. Renvoie vrai s'il est maintenant actif.
+pub fn toggle_time_remap(layer: &mut Layer, tempo: Option<&Tempo>, comp_duration: f64) -> bool {
+    if layer.time_remap.take().is_some() {
+        return false;
+    }
+    if !matches!(layer.kind, LayerKind::Footage(_) | LayerKind::Comp(_)) {
+        return false;
+    }
+    let a = layer.local_time(layer.in_time(tempo), tempo);
+    let b = layer.local_time(layer.out_time(tempo, comp_duration), tempo);
+    let mut k0 = Keyframe::at(a, a);
+    let mut k1 = Keyframe::at(b, b);
+    crate::props::set_key_time(&mut k0, a, tempo);
+    crate::props::set_key_time(&mut k1, b, tempo);
+    layer.time_remap = Some(Property::Animated(vec![k0, k1]));
+    true
+}
+
+/// Rampe de vitesse calée sur le temps `beat` (temps de comp) : le clip ralentit jusqu'au
+/// temps (presque à l'arrêt dessus), repart en accéléré sur la frappe, puis retrouve sa vitesse
+/// une mesure… un temps plus tard, au même point du média qu'à vitesse normale. Les keyframes
+/// sont posées en temps musicaux : la rampe reste sur le temps si le BPM change. Active le
+/// remappage si besoin.
+pub fn velocity_ramp(layer: &mut Layer, beat: f64, tempo: &Tempo, comp_duration: f64) -> bool {
+    if layer.time_remap.is_none() && !toggle_time_remap(layer, Some(tempo), comp_duration) {
+        return false;
+    }
+    let p = tempo.beat_duration();
+    let local = |t: f64, l: &Layer| l.local_time(t, Some(tempo));
+    let (la, lt, lb, lc) = (
+        local(beat - p, layer),
+        local(beat, layer),
+        local(beat + p / 2.0, layer),
+        local(beat + p, layer),
+    );
+    let sa = kinetik_anim::content_time(layer, la, Some(tempo));
+    let Some(Property::Animated(keys)) = layer.time_remap.as_mut() else {
+        return false;
+    };
+    // Les clés de la plage de la rampe sont remplacées.
+    keys.retain(|k| {
+        let t = k.time(Some(tempo));
+        t < la - 1e-6 || t > lc + 1e-6
+    });
+    let key = |t: f64, v: f64, ease_out: Option<EasingFn>| {
+        let mut k = Keyframe::at(t, v);
+        crate::props::set_key_time(&mut k, t, Some(tempo));
+        if let Some(e) = ease_out {
+            k.ease_out = Ease::Named(e);
+        }
+        k
+    };
+    // Ralenti (0,35 temps de média sur le temps qui précède), frappe en accéléré (1,15 temps
+    // de média sur le demi-temps qui suit), puis vitesse normale : à `lc`, le média est au
+    // même point qu'à vitesse constante (`sa` + 2 temps).
+    keys.push(key(la, sa, Some(EasingFn::OutCubic)));
+    keys.push(key(lt, sa + 0.35 * p, Some(EasingFn::OutExpo)));
+    keys.push(key(lb, sa + 1.5 * p, None));
+    keys.push(key(lc, sa + 2.0 * p, None));
+    keys.sort_by(|x, y| x.time(Some(tempo)).total_cmp(&y.time(Some(tempo))));
+    true
 }
 
 /// Plage du média (s) affichée par le calque métrage `layer` : du début à la fin du calque,
@@ -820,6 +885,49 @@ mod tests {
             let v = p.components_at(0.0, None);
             p.set_components(0.0, &v, None);
         }
+    }
+
+    #[test]
+    fn velocity_ramp_stays_on_the_beat() {
+        let mut p = Project::default();
+        let mut c = comp();
+        c.tempo = Some(Tempo::new(120.0, 0.0, 4));
+        p.comps.insert("main".into(), c);
+        let media = MediaFacts {
+            size: (1920, 1080),
+            duration: Some(8.0),
+        };
+        import_footage(&mut p, "main", std::path::Path::new("/c/a.mp4"), None, media, 0.0)
+            .unwrap();
+        let c = p.comps.get_mut("main").unwrap();
+        let tempo = c.tempo.unwrap();
+        let l = &mut c.layers[0];
+        assert!(toggle_time_remap(l, Some(&tempo), 10.0));
+        // Vitesse normale.
+        assert!((kinetik_anim::content_time(l, 3.0, Some(&tempo)) - 3.0).abs() < 1e-9);
+        // Rampe sur le temps de 2 s (temps 4).
+        assert!(velocity_ramp(l, 2.0, &tempo, 10.0));
+        let ct = |l: &Layer, t: f64| kinetik_anim::content_time(l, t, Some(&tempo));
+        assert!((ct(l, 1.5) - 1.5).abs() < 1e-9);
+        assert!((ct(l, 2.0) - 1.675).abs() < 1e-9, "{}", ct(l, 2.0));
+        assert!((ct(l, 2.5) - 2.5).abs() < 1e-9);
+        assert!((ct(l, 4.0) - 4.0).abs() < 1e-9);
+        // Ralenti juste avant le temps, accéléré juste après.
+        let speed = |t: f64| (ct(l, t + 0.01) - ct(l, t - 0.01)) / 0.02;
+        assert!(speed(1.95) < 0.2, "{}", speed(1.95));
+        assert!(speed(2.05) > 2.0, "{}", speed(2.05));
+        // Clés en beats : à 60 BPM, la frappe suit le temps 4 (4 s).
+        let keys = match &l.time_remap {
+            Some(Property::Animated(k)) => k.clone(),
+            _ => panic!(),
+        };
+        assert!(keys.iter().all(|k| k.t_beats.is_some()));
+        let slow = Tempo::new(60.0, 0.0, 4);
+        let frappe = keys.iter().find(|k| (k.v - 1.675).abs() < 1e-9).unwrap();
+        assert!((frappe.time(Some(&slow)) - 4.0).abs() < 1e-9);
+        // Désactivation.
+        assert!(!toggle_time_remap(l, Some(&tempo), 10.0));
+        assert!(l.time_remap.is_none());
     }
 
     #[test]
