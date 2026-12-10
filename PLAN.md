@@ -157,6 +157,24 @@ Docs : `docs/engine/format-projet.md` (métrage), `docs/after-effects/01-concept
 - [ ] Pipeline flottant 16 bits de bout en bout (rendu Vello en 8 bits aujourd'hui), OCIO/ACES.
 **Acceptation :** l'étalonnage rose de l'edit « her » se fait avec un seul calque d'effets et une LUT, sans solides empilés.
 
+## Phase 17 — Effets et transitions
+- [ ] ⭐ Deep Glow (glow physique multi-rayons) en plus du glow additif.
+- [ ] ⭐ Aberration chromatique / décalage RVB natif et réglable.
+- [ ] ⭐ Shake de caméra prêt à l'emploi, calé sur les temps.
+- [ ] ⭐ Bibliothèque de transitions calées sur le temps (zoom, whip pan, spin, flash, glitch, luma fade, encre, formes) : posée sur une coupe, elle dure ½ ou 1 temps.
+- [ ] Flous de zoom, radial et pixel motion blur sur la vidéo.
+- [ ] Distorsions : warp, bulge, ripple, twirl, lens distortion, fish-eye.
+- [ ] Glitchs : datamosh, bandes, compression, pixel sorting.
+- [ ] Textures : VHS, film, poussière, rayures, light leaks, halation.
+- [ ] Sharpen, unsharp mask.
+- [ ] Lumières : god rays, lens flare, bloom anamorphique.
+- [ ] Stylisation : contours, posterize, halftone, mosaïque, trame manga.
+- [ ] Motion Tile, Mirror, kaléidoscope ; displacement map, gradient map.
+- [ ] Chroma key, remplacement de couleur.
+- [ ] Transitions par masque d'un objet et transitions automatiques selon le mouvement des deux plans.
+- [ ] Pile d'effets réordonnable, bypass, presets d'effets sauvegardables.
+**Acceptation :** reproduire tous les effets de la référence Instagram de l'edit 16:9 avec des effets natifs, sans copies de calques.
+
 ---
 
 ## Journal des décisions
