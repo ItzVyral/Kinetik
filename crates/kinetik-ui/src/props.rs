@@ -57,6 +57,19 @@ pub enum ShapeField {
     Start,
     End,
     Offset,
+    Copies,
+    Anchor,
+    Scale,
+    StartOpacity,
+    EndOpacity,
+    Amount,
+    Radius,
+    Ridges,
+    Angle,
+    Center,
+    Detail,
+    Speed,
+    Correlation,
     /// Transform d'un groupe.
     Transform(TransformField),
 }
@@ -77,6 +90,19 @@ impl ShapeField {
             ShapeField::Start => "Début",
             ShapeField::End => "Fin",
             ShapeField::Offset => "Décalage",
+            ShapeField::Copies => "Copies",
+            ShapeField::Anchor => "Point d'ancrage",
+            ShapeField::Scale => "Échelle",
+            ShapeField::StartOpacity => "Opacité de départ",
+            ShapeField::EndOpacity => "Opacité de fin",
+            ShapeField::Amount => "Quantité",
+            ShapeField::Radius => "Rayon",
+            ShapeField::Ridges => "Dents par segment",
+            ShapeField::Angle => "Angle",
+            ShapeField::Center => "Centre",
+            ShapeField::Detail => "Détail",
+            ShapeField::Speed => "Ondulations par seconde",
+            ShapeField::Correlation => "Corrélation",
             ShapeField::Transform(f) => f.label(),
         }
     }
@@ -506,6 +532,22 @@ pub fn shape_fields(item: &ShapeItem) -> &'static [ShapeField] {
         ShapeItem::GradientFill { .. } => &[F::Opacity],
         ShapeItem::GradientStroke { .. } => &[F::Opacity, F::Width],
         ShapeItem::TrimPaths { .. } => &[F::Start, F::End, F::Offset],
+        ShapeItem::Repeater { .. } => &[
+            F::Copies,
+            F::Offset,
+            F::Anchor,
+            F::Position,
+            F::Scale,
+            F::Rotation,
+            F::StartOpacity,
+            F::EndOpacity,
+        ],
+        ShapeItem::OffsetPaths { .. } | ShapeItem::PuckerBloat { .. } => &[F::Amount],
+        ShapeItem::RoundCorners { .. } => &[F::Radius],
+        ShapeItem::ZigZag { .. } => &[F::Size, F::Ridges],
+        ShapeItem::Twist { .. } => &[F::Angle, F::Center],
+        ShapeItem::WigglePaths { .. } => &[F::Size, F::Detail, F::Speed, F::Correlation],
+        ShapeItem::MergePaths { .. } => &[],
     }
 }
 
@@ -522,6 +564,14 @@ pub fn shape_item_label(item: &ShapeItem) -> String {
         ShapeItem::GradientFill { .. } => "Fond dégradé".into(),
         ShapeItem::GradientStroke { .. } => "Contour dégradé".into(),
         ShapeItem::TrimPaths { .. } => "Réduire les tracés".into(),
+        ShapeItem::Repeater { .. } => "Répéteur".into(),
+        ShapeItem::OffsetPaths { .. } => "Décaler les tracés".into(),
+        ShapeItem::RoundCorners { .. } => "Arrondir les angles".into(),
+        ShapeItem::ZigZag { .. } => "Zigzag".into(),
+        ShapeItem::PuckerBloat { .. } => "Contracter et dilater".into(),
+        ShapeItem::Twist { .. } => "Torsion".into(),
+        ShapeItem::WigglePaths { .. } => "Tracés tremblants".into(),
+        ShapeItem::MergePaths { .. } => "Fusionner les tracés".into(),
     }
 }
 
@@ -554,6 +604,25 @@ fn item_field(item: &ShapeItem, f: ShapeField) -> Option<&dyn Animated> {
         (ShapeItem::TrimPaths { start, .. }, F::Start) => start,
         (ShapeItem::TrimPaths { end, .. }, F::End) => end,
         (ShapeItem::TrimPaths { offset, .. }, F::Offset) => offset,
+        (ShapeItem::Repeater { copies, .. }, F::Copies) => copies,
+        (ShapeItem::Repeater { offset, .. }, F::Offset) => offset,
+        (ShapeItem::Repeater { anchor, .. }, F::Anchor) => anchor,
+        (ShapeItem::Repeater { position, .. }, F::Position) => position,
+        (ShapeItem::Repeater { scale, .. }, F::Scale) => scale,
+        (ShapeItem::Repeater { rotation, .. }, F::Rotation) => rotation,
+        (ShapeItem::Repeater { start_opacity, .. }, F::StartOpacity) => start_opacity,
+        (ShapeItem::Repeater { end_opacity, .. }, F::EndOpacity) => end_opacity,
+        (ShapeItem::OffsetPaths { amount, .. } | ShapeItem::PuckerBloat { amount }, F::Amount) => {
+            amount
+        }
+        (ShapeItem::RoundCorners { radius }, F::Radius) => radius,
+        (ShapeItem::ZigZag { size, .. } | ShapeItem::WigglePaths { size, .. }, F::Size) => size,
+        (ShapeItem::ZigZag { ridges, .. }, F::Ridges) => ridges,
+        (ShapeItem::Twist { angle, .. }, F::Angle) => angle,
+        (ShapeItem::Twist { center, .. }, F::Center) => center,
+        (ShapeItem::WigglePaths { detail, .. }, F::Detail) => detail,
+        (ShapeItem::WigglePaths { speed, .. }, F::Speed) => speed,
+        (ShapeItem::WigglePaths { correlation, .. }, F::Correlation) => correlation,
         _ => return None,
     })
 }
@@ -587,6 +656,25 @@ fn item_field_mut(item: &mut ShapeItem, f: ShapeField) -> Option<&mut dyn Animat
         (ShapeItem::TrimPaths { start, .. }, F::Start) => start,
         (ShapeItem::TrimPaths { end, .. }, F::End) => end,
         (ShapeItem::TrimPaths { offset, .. }, F::Offset) => offset,
+        (ShapeItem::Repeater { copies, .. }, F::Copies) => copies,
+        (ShapeItem::Repeater { offset, .. }, F::Offset) => offset,
+        (ShapeItem::Repeater { anchor, .. }, F::Anchor) => anchor,
+        (ShapeItem::Repeater { position, .. }, F::Position) => position,
+        (ShapeItem::Repeater { scale, .. }, F::Scale) => scale,
+        (ShapeItem::Repeater { rotation, .. }, F::Rotation) => rotation,
+        (ShapeItem::Repeater { start_opacity, .. }, F::StartOpacity) => start_opacity,
+        (ShapeItem::Repeater { end_opacity, .. }, F::EndOpacity) => end_opacity,
+        (ShapeItem::OffsetPaths { amount, .. } | ShapeItem::PuckerBloat { amount }, F::Amount) => {
+            amount
+        }
+        (ShapeItem::RoundCorners { radius }, F::Radius) => radius,
+        (ShapeItem::ZigZag { size, .. } | ShapeItem::WigglePaths { size, .. }, F::Size) => size,
+        (ShapeItem::ZigZag { ridges, .. }, F::Ridges) => ridges,
+        (ShapeItem::Twist { angle, .. }, F::Angle) => angle,
+        (ShapeItem::Twist { center, .. }, F::Center) => center,
+        (ShapeItem::WigglePaths { detail, .. }, F::Detail) => detail,
+        (ShapeItem::WigglePaths { speed, .. }, F::Speed) => speed,
+        (ShapeItem::WigglePaths { correlation, .. }, F::Correlation) => correlation,
         _ => return None,
     })
 }
