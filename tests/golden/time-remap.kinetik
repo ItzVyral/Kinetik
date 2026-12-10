@@ -1,0 +1,29 @@
+(
+  version: 1,
+  assets: {
+    "mire": (path: "media/mire.mkv", size: (160, 90)),
+  },
+  comps: {
+    "main": (
+      name: "Remappage temporel : ralenti ×0,25 (gauche), arrêt sur image (droite)",
+      size: (340, 100),
+      fps: (30, 1),
+      duration: 1.0,
+      bg: "#101014",
+      layers: [
+        (
+          name: "ralenti",
+          kind: Footage("mire"),
+          transform: (anchor: (80.0, 45.0), position: (85.0, 50.0)),
+          time_remap: Animated([(t: 0.0, v: 0.0), (t: 1.0, v: 0.25)]),
+        ),
+        (
+          name: "arrêt sur image",
+          kind: Footage("mire"),
+          transform: (anchor: (80.0, 45.0), position: (255.0, 50.0)),
+          time_remap: 0.3,
+        ),
+      ],
+    ),
+  },
+)

@@ -412,3 +412,10 @@ fn adjustment_layer_without_effects_is_neutral() {
     }
     assert_eq!(max_abs_diff(&images[0], &images[1]), Some(0));
 }
+
+/// Remappage temporel d'un métrage (mire à 12 i/s) : à 0,6 s de calque, le ralenti ×0,25 est à
+/// 0,15 s du média (image 1, 0,083 s) et l'arrêt sur image à 0,3 s (image 3, 0,250 s).
+#[test]
+fn time_remap() {
+    golden("time-remap", "tests/golden/time-remap.kinetik", 0.6);
+}
