@@ -20,6 +20,7 @@ kinetik-text = { path = "crates/kinetik-text" }
 kinetik-audio = { path = "crates/kinetik-audio" }
 kinetik-io = { path = "crates/kinetik-io" }
 kinetik-export = { path = "crates/kinetik-export" }
+kinetik-expr = { path = "crates/kinetik-expr" }
 
 # Externes
 glam = { version = "0.34", features = ["serde"] }
@@ -29,6 +30,13 @@ kurbo = "0.13"
 i_overlay = "9"
 # Import SVG (sans texte : pas de polices à charger).
 usvg = { version = "0.51", default-features = false }
+# Expressions : QuickJS, et oxc pour réécrire les opérateurs sur tableaux (`value + [0, 10]`).
+rquickjs = "0.15"
+oxc_allocator = "0.162"
+oxc_ast = "0.162"
+oxc_ast_visit = "0.162"
+oxc_parser = "0.162"
+oxc_span = "0.162"
 serde = { version = "1", features = ["derive"] }
 ron = "0.12"
 cpal = "0.18"

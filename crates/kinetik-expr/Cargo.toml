@@ -9,6 +9,15 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
+kinetik-core.workspace = true
+kinetik-anim.workspace = true
+glam.workspace = true
+rquickjs.workspace = true
+oxc_allocator.workspace = true
+oxc_ast.workspace = true
+oxc_ast_visit.workspace = true
+oxc_parser.workspace = true
+oxc_span.workspace = true
 
 [lints]
 workspace = true
