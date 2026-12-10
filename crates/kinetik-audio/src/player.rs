@@ -100,7 +100,8 @@ pub fn fill<T: SizedSample + FromSample<f32>>(
     let n = src.frames() as u64;
     let mut used = 0;
     for (k, chunk) in out.chunks_mut(channels).enumerate() {
-        let f = frame + k as u64;
+        // `u64::MAX` (silence, en pause) : pas de débordement.
+        let f = frame.saturating_add(k as u64);
         for (c, s) in chunk.iter_mut().enumerate() {
             let v = if f < n {
                 let plane = if src.channels.len() == 1 { 0 } else { c };
@@ -386,6 +387,10 @@ mod tests {
         let mut out = vec![9.0f32; 8];
         assert_eq!(fill(&mut out, 2, &clip, 1, 1.0), 2);
         assert_eq!(out, [0.2, -0.2, 0.3, -0.3, 0.0, 0.0, 0.0, 0.0]);
+        // Position sentinelle de la pause : silence, sans débordement.
+        let mut silent = vec![9.0f32; 4];
+        assert_eq!(fill(&mut silent, 2, &clip, u64::MAX, 0.0), 0);
+        assert_eq!(silent, [0.0; 4]);
         let mono = AudioClip {
             sample_rate: 10,
             channels: vec![vec![0.5]],
