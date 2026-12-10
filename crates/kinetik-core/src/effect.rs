@@ -1,7 +1,7 @@
 //! Pile d'effets d'un calque (`docs/after-effects/01-concepts-fondamentaux.md` §6) :
 //! appliquée de haut en bas, après les masques.
 
-use crate::Property;
+use crate::{Color, Property};
 use glam::DVec2;
 use serde::{Deserialize, Serialize};
 
@@ -48,6 +48,164 @@ pub enum Effect {
         #[serde(default = "zero", skip_serializing_if = "is_zero")]
         offset: Property<DVec2>,
     },
+    /// Flou directionnel : gaussien le long de `direction` (degrés, 0 = vertical comme AE),
+    /// `length` en px (σ = longueur / 2).
+    DirectionalBlur {
+        #[serde(default = "f0", skip_serializing_if = "is_f0")]
+        direction: Property<f64>,
+        length: Property<f64>,
+    },
+    /// Glow : les zones plus claires que `threshold` (%) sont floutées (`radius` px) et ajoutées
+    /// (mode Add) avec `intensity`.
+    Glow {
+        #[serde(default = "f60", skip_serializing_if = "is_f60")]
+        threshold: Property<f64>,
+        #[serde(default = "f10", skip_serializing_if = "is_f10")]
+        radius: Property<f64>,
+        #[serde(default = "f1", skip_serializing_if = "is_f1")]
+        intensity: Property<f64>,
+    },
+    /// Ombre portée : silhouette de `color` (opacité %), décalée de `distance` px dans la
+    /// direction `direction` (degrés, 0 = vers le haut comme AE, 135 par défaut), floutée de
+    /// `softness` px, sous le calque.
+    DropShadow {
+        #[serde(default = "black", skip_serializing_if = "is_black")]
+        color: Property<Color>,
+        #[serde(default = "f50", skip_serializing_if = "is_f50")]
+        opacity: Property<f64>,
+        #[serde(default = "f135", skip_serializing_if = "is_f135")]
+        direction: Property<f64>,
+        #[serde(default = "f5", skip_serializing_if = "is_f5")]
+        distance: Property<f64>,
+        #[serde(default = "f0", skip_serializing_if = "is_f0")]
+        softness: Property<f64>,
+    },
+    /// Fill : remplace la couleur du calque (alpha conservé), opacité en %.
+    Fill {
+        color: Property<Color>,
+        #[serde(default = "f100", skip_serializing_if = "is_f100")]
+        opacity: Property<f64>,
+    },
+    /// Tint : la luminance va de `black` à `white` ; `amount` en %.
+    Tint {
+        #[serde(default = "black", skip_serializing_if = "is_black")]
+        black: Property<Color>,
+        #[serde(default = "white", skip_serializing_if = "is_white")]
+        white: Property<Color>,
+        #[serde(default = "f100", skip_serializing_if = "is_f100")]
+        amount: Property<f64>,
+    },
+    /// Gradient Ramp : dégradé linéaire (ou radial) de `start` à `end` (repère du calque) qui
+    /// remplace le calque dans sa boîte ; `blend` (%) le mélange à l'original.
+    GradientRamp {
+        start: Property<DVec2>,
+        #[serde(default = "black", skip_serializing_if = "is_black")]
+        start_color: Property<Color>,
+        end: Property<DVec2>,
+        #[serde(default = "white", skip_serializing_if = "is_white")]
+        end_color: Property<Color>,
+        #[serde(default, skip_serializing_if = "is_default")]
+        radial: bool,
+        #[serde(default = "f0", skip_serializing_if = "is_f0")]
+        blend: Property<f64>,
+    },
+    /// Turbulent Displace : déplacement par un bruit fractal (`amount` px, `size` px de motif,
+    /// `complexity` octaves, `evolution` en degrés).
+    TurbulentDisplace {
+        #[serde(default = "f50", skip_serializing_if = "is_f50")]
+        amount: Property<f64>,
+        #[serde(default = "f100", skip_serializing_if = "is_f100")]
+        size: Property<f64>,
+        #[serde(default = "zero", skip_serializing_if = "is_zero")]
+        offset: Property<DVec2>,
+        #[serde(default = "f1", skip_serializing_if = "is_f1")]
+        complexity: Property<f64>,
+        #[serde(default = "f0", skip_serializing_if = "is_f0")]
+        evolution: Property<f64>,
+        #[serde(default, skip_serializing_if = "is_default")]
+        seed: u32,
+    },
+    /// Echo : copies du calque à des instants antérieurs (`time` s, négatif = passé), d'intensité
+    /// `start_intensity` puis multipliée par `decay` à chaque écho.
+    Echo {
+        #[serde(default = "minus_frame", skip_serializing_if = "is_minus_frame")]
+        time: Property<f64>,
+        #[serde(default = "f1", skip_serializing_if = "is_f1")]
+        count: Property<f64>,
+        #[serde(default = "f1", skip_serializing_if = "is_f1")]
+        start_intensity: Property<f64>,
+        #[serde(default = "f1", skip_serializing_if = "is_f1")]
+        decay: Property<f64>,
+        #[serde(default, skip_serializing_if = "is_default")]
+        operator: EchoOperator,
+    },
+    /// Linear Wipe : `completion` (%) du calque effacé, bord perpendiculaire à `angle` (degrés,
+    /// 90 = de gauche à droite comme AE), adouci de `feather` px.
+    LinearWipe {
+        completion: Property<f64>,
+        #[serde(default = "f90", skip_serializing_if = "is_f90")]
+        angle: Property<f64>,
+        #[serde(default = "f0", skip_serializing_if = "is_f0")]
+        feather: Property<f64>,
+    },
+    /// Radial Wipe : effacement en secteur autour de `center` depuis `start_angle` (degrés,
+    /// 0 = midi), sens horaire sauf `counterclockwise`, adouci de `feather` degrés.
+    RadialWipe {
+        completion: Property<f64>,
+        #[serde(default = "f0", skip_serializing_if = "is_f0")]
+        start_angle: Property<f64>,
+        center: Property<DVec2>,
+        #[serde(default = "f0", skip_serializing_if = "is_f0")]
+        feather: Property<f64>,
+        #[serde(default, skip_serializing_if = "is_default")]
+        counterclockwise: bool,
+    },
+}
+
+/// Combinaison des échos avec le calque (Echo Operator d'AE).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum EchoOperator {
+    #[default]
+    Add,
+    Screen,
+    /// Échos derrière le calque.
+    CompositeInBack,
+    /// Échos devant le calque.
+    CompositeInFront,
+}
+
+macro_rules! constant {
+    ($f:ident, $is:ident, $v:expr) => {
+        fn $f() -> Property<f64> {
+            Property::Static($v)
+        }
+        fn $is(p: &Property<f64>) -> bool {
+            *p == $f()
+        }
+    };
+}
+constant!(f0, is_f0, 0.0);
+constant!(f1, is_f1, 1.0);
+constant!(f5, is_f5, 5.0);
+constant!(f10, is_f10, 10.0);
+constant!(f50, is_f50, 50.0);
+constant!(f60, is_f60, 60.0);
+constant!(f90, is_f90, 90.0);
+constant!(f100, is_f100, 100.0);
+constant!(f135, is_f135, 135.0);
+constant!(minus_frame, is_minus_frame, -1.0 / 30.0);
+
+fn black() -> Property<Color> {
+    Property::Static(Color::linear(0.0, 0.0, 0.0, 1.0))
+}
+fn is_black(p: &Property<Color>) -> bool {
+    *p == black()
+}
+fn white() -> Property<Color> {
+    Property::Static(Color::linear(1.0, 1.0, 1.0, 1.0))
+}
+fn is_white(p: &Property<Color>) -> bool {
+    *p == white()
 }
 
 fn one() -> u32 {

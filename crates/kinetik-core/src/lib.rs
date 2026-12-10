@@ -24,7 +24,7 @@ pub use animatable::Animatable;
 pub use color::Color;
 pub use composition::{CompAudio, Composition, Marker, MotionBlur};
 pub use ease::{Ease, EasingFn, SpringParams};
-pub use effect::{BlurDimensions, Effect};
+pub use effect::{BlurDimensions, EchoOperator, Effect};
 pub use format::{FormatError, from_ron_str, to_ron_string};
 pub use glam::{DMat4, DVec2, DVec3};
 pub use gradient::Gradient;
