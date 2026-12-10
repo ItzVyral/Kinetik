@@ -115,6 +115,19 @@ Docs : `docs/engine/format-projet.md` (métrage), `docs/after-effects/01-concept
 - [ ] ⭐ Détourage automatique d'un personnage (segmentation par modèle local, sans réseau) : cache alpha animé utilisable en track matte, pour passer un texte derrière un perso.
 **Acceptation :** refaire l'edit 16:9 « her » dans l'interface, sans éditer le `.kinetik` à la main, avec l'étalonnage dans un seul calque d'effets et le texte de fond qui passe derrière Marin.
 
+## Phase 13 — Métrage
+- [ ] ⭐ Vignettes des clips dans la timeline et forme d'onde de leur audio.
+- [ ] ⭐ Bibliothèque de clips : aperçu au survol, points I/O dans la source, glisser vers la timeline.
+- [ ] Détection automatique des plans d'un épisode entier.
+- [ ] Recadrage intelligent 16:9 → 9:16 qui suit le visage du personnage.
+- [ ] Proxys basse résolution automatiques (remplacés par l'original à l'export).
+- [ ] Décodage matériel (VA-API) au lieu de ffmpeg en sous-processus.
+- [ ] Entrées : séquences d'images, GIF, WebM et ProRes avec alpha.
+- [ ] Audio des clips : garder, couper ou mixer sous la musique.
+- [ ] Cadences mixtes (23,976 / 30 / 60) : pulldown propre ou interpolation.
+- [ ] Relink des médias manquants par empreinte SHA-256.
+**Acceptation :** importer un épisode entier, le découper en plans et monter 20 plans sans quitter l'interface, en lecture fluide.
+
 ---
 
 ## Journal des décisions
