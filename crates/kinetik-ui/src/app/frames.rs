@@ -45,6 +45,8 @@ pub struct FrameCache {
     by_frame: HashMap<i64, usize>,
     budget_bytes: u64,
     tick: u64,
+    /// Nombre de rendus effectués (hors cache).
+    pub renders: u64,
 }
 
 impl std::fmt::Debug for FrameCache {
@@ -63,6 +65,7 @@ impl FrameCache {
             by_frame: HashMap::new(),
             budget_bytes,
             tick: 0,
+            renders: 0,
         }
     }
 
@@ -159,6 +162,7 @@ impl FrameCache {
         renderer
             .render_to_view(project, &key.comp, t, &self.slots[i].view)
             .map_err(|e| e.to_string())?;
+        self.renders += 1;
         let slot = &mut self.slots[i];
         slot.frame = Some(frame);
         slot.last_use = self.tick;

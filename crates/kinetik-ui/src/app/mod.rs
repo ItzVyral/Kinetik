@@ -3,7 +3,7 @@
 
 mod actions;
 mod audio;
-mod export;
+pub mod export;
 mod frames;
 mod graph;
 mod panels;
@@ -104,6 +104,51 @@ pub struct State {
     /// Champ texte à focaliser (nouveau calque texte).
     pub focus_text: bool,
     pending: Vec<Action>,
+    /// Cadence mesurée pendant la lecture.
+    pub perf: Perf,
+}
+
+/// Cadence de lecture : intervalle entre images et temps de rendu (moyennes glissantes).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Perf {
+    last: Option<Instant>,
+    /// Intervalle moyen entre deux images affichées (s).
+    pub frame_dt: f64,
+    /// Temps moyen d'un rendu Vello hors cache (s), soumission comprise.
+    pub render: f64,
+}
+
+impl Perf {
+    const SMOOTH: f64 = 0.05;
+
+    fn mix(avg: &mut f64, v: f64) {
+        *avg = if *avg == 0.0 {
+            v
+        } else {
+            *avg + Self::SMOOTH * (v - *avg)
+        };
+    }
+
+    fn frame(&mut self, playing: bool) {
+        let now = Instant::now();
+        if playing && let Some(last) = self.last {
+            Self::mix(&mut self.frame_dt, now.duration_since(last).as_secs_f64());
+        }
+        self.last = playing.then_some(now);
+    }
+
+    fn rendered(&mut self, secs: f64) {
+        Self::mix(&mut self.render, secs);
+    }
+
+    /// Images par seconde affichées.
+    pub fn fps(&self) -> f64 {
+        if self.frame_dt > 0.0 {
+            1.0 / self.frame_dt
+        } else {
+            0.0
+        }
+    }
 }
 
 impl State {
@@ -145,6 +190,7 @@ impl State {
             preview_counter: 0,
             focus_text: false,
             pending: Vec::new(),
+            perf: Perf::default(),
         };
         s.document_loaded();
         s
@@ -326,7 +372,12 @@ impl State {
         };
         let frame = fps.time_to_frame(time);
         let t = fps.frame_to_time(frame);
+        let before = self.frames.renders;
+        let start = Instant::now();
         let id = self.frames.frame(gpu, renderer, project, &key, frame, t)?;
+        if self.frames.renders != before {
+            self.perf.rendered(start.elapsed().as_secs_f64());
+        }
         Ok((id, size))
     }
 
@@ -388,11 +439,13 @@ impl std::fmt::Debug for State {
 }
 
 /// Capture de contrôle (`KINETIK_SCREENSHOT=fichier.png`) : exécute les actions de
-/// `KINETIK_SCREENSHOT_ACTIONS` (noms séparés par des virgules), écrit la fenêtre et quitte.
+/// `KINETIK_SCREENSHOT_ACTIONS` (noms séparés par des virgules), écrit la fenêtre après
+/// `KINETIK_SCREENSHOT_FRAMES` images (40 par défaut), affiche la cadence de lecture et quitte.
 #[derive(Debug)]
 struct Screenshot {
     path: PathBuf,
     frames: u32,
+    at: u32,
     actions: Vec<Action>,
 }
 
@@ -409,9 +462,14 @@ impl Screenshot {
                     .find(|a| format!("{a:?}") == name.trim())
             })
             .collect();
+        let at = std::env::var("KINETIK_SCREENSHOT_FRAMES")
+            .ok()
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(40);
         Some(Self {
             path,
             frames: 0,
+            at,
             actions,
         })
     }
@@ -425,7 +483,15 @@ impl Screenshot {
                 s.run(a, ctx);
             }
         }
-        if self.frames == 40 {
+        if self.frames == self.at {
+            if s.playing {
+                eprintln!(
+                    "lecture : {:.1} i/s, rendu {:.2} ms, {} rendus",
+                    s.perf.fps(),
+                    s.perf.render * 1000.0,
+                    s.frames.renders
+                );
+            }
             let path = self.path.clone();
             let c = ctx.clone();
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(
@@ -582,6 +648,7 @@ impl eframe::App for KinetikApp {
         let s = &mut self.state;
         s.poll(&ctx);
         s.advance_playback();
+        s.perf.frame(s.playing);
         if s.playing
             || s.export.is_some()
             || s.music
@@ -753,6 +820,20 @@ fn status_bar(ui: &mut egui::Ui, s: &mut State) {
         }
         ui.separator();
         ui.label(format!("Outil : {:?}", s.tool));
+        if s.playing {
+            ui.separator();
+            let fps = s.perf.fps();
+            let target = s.fps().fps();
+            let color = if fps >= target * 0.97 {
+                egui::Color32::from_rgb(120, 220, 120)
+            } else {
+                egui::Color32::from_rgb(255, 170, 60)
+            };
+            ui.colored_label(
+                color,
+                format!("{fps:.1} i/s · rendu {:.1} ms", s.perf.render * 1000.0),
+            );
+        }
         if let Some(m) = &s.music {
             ui.separator();
             if m.is_loading() {
@@ -1155,32 +1236,9 @@ impl State {
         else {
             return;
         };
-        let name = p
-            .file_stem()
-            .map_or_else(|| "musique".into(), |s| s.to_string_lossy().into_owned());
-        let id: String = name
-            .chars()
-            .map(|c| {
-                if c.is_alphanumeric() {
-                    c.to_ascii_lowercase()
-                } else {
-                    '_'
-                }
-            })
-            .collect();
-        let path = p.to_string_lossy().into_owned();
         let comp_id = self.doc.comp_id.clone();
         self.doc.edit_project("Importer une musique", |proj| {
-            proj.assets
-                .insert(id.clone(), kinetik_core::Asset { path, sha256: None });
-            if let Some(c) = proj.comps.get_mut(&comp_id) {
-                c.audio = Some(kinetik_core::CompAudio {
-                    asset: id,
-                    start_in_file: 0.0,
-                    fade_in: 0.0,
-                    fade_out: 0.0,
-                });
-            }
+            crate::edit::attach_music(proj, &comp_id, &p);
         });
         self.load_music();
         self.set_status("Musique importée : « Détecter le tempo » pour caler la grille");
