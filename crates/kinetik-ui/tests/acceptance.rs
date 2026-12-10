@@ -81,8 +81,7 @@ fn rise_text_and_zigzag_on_the_beat_then_export() {
         edit::attach_music(p, &comp_id, &music);
     });
     let tempo = Tempo::new(120.0, 0.25, 4);
-    doc.edit("Tempo", |c| c.tempo = Some(tempo.clone()))
-        .unwrap();
+    doc.edit("Tempo", |c| c.tempo = Some(tempo)).unwrap();
 
     // Texte (Ctrl+Alt+Maj+T) + preset Rise posé au temps courant = 2ᵉ temps (0,75 s).
     let beat2 = tempo.beats_to_secs(1.0);
