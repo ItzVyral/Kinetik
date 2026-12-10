@@ -9,6 +9,18 @@ use crate::props::{PropId, TransformField};
 use eframe::egui::{self, RichText};
 use kinetik_core::LayerKind;
 
+/// Sous-menu Effet : ajoute un effet aux calques sélectionnés.
+pub fn effect_menu(ui: &mut egui::Ui, s: &mut State) {
+    ui.menu_button("Effet", |ui| {
+        for (label, src) in crate::edit::EFFECTS {
+            if ui.button(label).clicked() {
+                s.add_effect(label, src);
+                ui.close();
+            }
+        }
+    });
+}
+
 /// Sous-menu des nouveaux calques (Calque > Nouveau d'AE).
 fn new_layer_menu(ui: &mut egui::Ui, s: &mut State) {
     ui.menu_button("Nouveau", |ui| {
@@ -18,6 +30,7 @@ fn new_layer_menu(ui: &mut egui::Ui, s: &mut State) {
             Action::NewZigzag,
             Action::NewSolid,
             Action::NewNull,
+            Action::NewAdjustment,
         ] {
             menu_item(ui, s, a);
         }
@@ -122,6 +135,7 @@ pub fn layer_menu(ui: &mut egui::Ui, s: &mut State, i: usize) {
             }
         });
     }
+    effect_menu(ui, s);
     ui.menu_button("Rythme", |ui| {
         menu_item(ui, s, Action::PulseBeat);
         menu_item(ui, s, Action::PulseBass);
@@ -196,6 +210,7 @@ pub fn layer_menu(ui: &mut egui::Ui, s: &mut State, i: usize) {
             Action::ShowOpacity,
             Action::ShowAnchor,
             Action::ShowAnimated,
+            Action::ShowEffects,
         ] {
             menu_item(ui, s, a);
         }

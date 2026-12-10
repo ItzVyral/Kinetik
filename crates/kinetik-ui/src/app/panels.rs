@@ -278,6 +278,7 @@ pub fn properties(ui: &mut egui::Ui, s: &mut State) {
             });
         }
     }
+    effects_section(ui, s, i, &layer);
     ui.separator();
     ui.label(RichText::new("Transform").strong());
     ui.label(
@@ -292,6 +293,86 @@ pub fn properties(ui: &mut egui::Ui, s: &mut State) {
         layer.out_time(tempo.as_ref(), comp.duration)
     ));
     expressions(ui, s, i, &layer);
+}
+
+/// Pile d'effets du calque `i` : ajout, ordre, suppression. Les paramètres se règlent et
+/// s'animent dans la timeline (E).
+fn effects_section(ui: &mut egui::Ui, s: &mut State, i: usize, layer: &kinetik_core::Layer) {
+    enum Op {
+        Up(usize),
+        Down(usize),
+        Remove(usize),
+    }
+    ui.separator();
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Effets").strong());
+        egui::ComboBox::from_id_salt("ajout-effet")
+            .selected_text("Ajouter…")
+            .show_ui(ui, |ui| {
+                for (label, src) in crate::edit::EFFECTS {
+                    if ui.selectable_label(false, label).clicked() {
+                        s.doc.selection.only_layer(i);
+                        s.add_effect(label, src);
+                    }
+                }
+            });
+    });
+    if layer.effects.is_empty() {
+        let hint = if matches!(layer.kind, LayerKind::Adjustment) {
+            "Un calque d'effets applique ses effets à tout ce qui est dessous."
+        } else {
+            "Aucun effet."
+        };
+        ui.label(RichText::new(hint).small().color(Color32::GRAY));
+        return;
+    }
+    let mut op = None;
+    let n = layer.effects.len();
+    for (k, e) in layer.effects.iter().enumerate() {
+        ui.horizontal(|ui| {
+            ui.label(format!("{}. {}", k + 1, crate::props::effect_label(e)));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .small_button("✖")
+                    .on_hover_text("Supprimer l'effet")
+                    .clicked()
+                {
+                    op = Some(Op::Remove(k));
+                }
+                if ui
+                    .add_enabled(k + 1 < n, egui::Button::new("⏷").small())
+                    .on_hover_text("Descendre (appliqué après)")
+                    .clicked()
+                {
+                    op = Some(Op::Down(k));
+                }
+                if ui
+                    .add_enabled(k > 0, egui::Button::new("⏶").small())
+                    .on_hover_text("Monter (appliqué avant)")
+                    .clicked()
+                {
+                    op = Some(Op::Up(k));
+                }
+            });
+        });
+    }
+    if ui.small_button("Régler dans la timeline (E)").clicked() {
+        s.doc.selection.only_layer(i);
+        s.request(Action::ShowEffects);
+    }
+    if let Some(op) = op {
+        s.doc.edit("Pile d'effets", |c| {
+            if let Some(l) = c.layers.get_mut(i) {
+                match op {
+                    Op::Up(k) => l.effects.swap(k, k - 1),
+                    Op::Down(k) => l.effects.swap(k, k + 1),
+                    Op::Remove(k) => {
+                        l.effects.remove(k);
+                    }
+                }
+            }
+        });
+    }
 }
 
 /// Propriétés du transform qui acceptent une expression, et leur nom.

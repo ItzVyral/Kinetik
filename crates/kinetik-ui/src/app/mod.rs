@@ -924,10 +924,13 @@ fn menus(ui: &mut egui::Ui, s: &mut State, dock: &mut DockState<Tab>) {
                 Action::NewZigzag,
                 Action::NewSolid,
                 Action::NewNull,
+                Action::NewAdjustment,
             ] {
                 menu_item(ui, s, a);
             }
             ui.separator();
+            context::effect_menu(ui, s);
+            menu_item(ui, s, Action::ShowEffects);
             ui.separator();
             menu_item(ui, s, Action::Rename);
             ui.menu_button("Transformer", |ui| {
@@ -1300,6 +1303,46 @@ impl State {
             }
         }
         self.timeline.reveal(reveal);
+    }
+
+    /// E (AE) : les paramètres des effets des calques sélectionnés.
+    fn reveal_effects(&mut self) {
+        let Some(comp) = self.doc.comp() else { return };
+        let reveal = self
+            .doc
+            .selection
+            .layers
+            .iter()
+            .filter_map(|&i| comp.layers.get(i))
+            .filter_map(|l| {
+                let ids: Vec<PropId> = props::prop_ids(l)
+                    .into_iter()
+                    .filter(|id| matches!(id, PropId::Effect { .. }))
+                    .collect();
+                Some((l.id?, ids))
+            })
+            .collect();
+        self.timeline.reveal(reveal);
+    }
+
+    /// Ajoute l'effet décrit en RON aux calques sélectionnés et l'affiche dans la timeline.
+    pub fn add_effect(&mut self, label: &str, src: &str) {
+        let sel: Vec<usize> = self.doc.selection.layers.iter().copied().collect();
+        let Some(effect) = edit::new_effect(src) else {
+            return;
+        };
+        if sel.is_empty() {
+            self.set_status("Sélectionnez un calque (ou créez un calque d'effets, Ctrl+Alt+Y)");
+            return;
+        }
+        self.doc.edit(&format!("Effet : {label}"), |c| {
+            for &i in &sel {
+                if let Some(l) = c.layers.get_mut(i) {
+                    l.effects.push(effect.clone());
+                }
+            }
+        });
+        self.reveal_effects();
     }
 
     /// Montre une seule propriété du transform sur les calques sélectionnés (P, S, R, T, A).
@@ -1782,6 +1825,11 @@ impl State {
             }),
             Action::NewZigzag => self.add_layer("Nouveau zigzag", edit::zigzag_layer),
             Action::NewNull => self.add_layer("Nouveau nul", |c, _| edit::null_layer(c)),
+            Action::NewAdjustment => {
+                self.add_layer("Nouveau calque d'effets", |_, _| edit::adjustment_layer());
+                self.set_status("Calque d'effets : ajoutez-lui des effets (menu Calque › Effet)");
+            }
+            Action::ShowEffects => self.reveal_effects(),
             Action::ToolSelect => self.tool = Tool::Select,
             Action::ToolRotate => self.tool = Tool::Rotate,
             Action::ToolAnchor => self.tool = Tool::Anchor,
