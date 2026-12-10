@@ -15,7 +15,7 @@ pub mod turbulence;
 pub use gpu::{GpuError, GpuRenderer};
 pub use image::{Image, max_abs_diff, ssim};
 pub use scene::{
-    Frame, Offscreen, PaintJob, build_scene, build_scene_at, layer_bounds, shutter_offsets,
+    Frame, Offscreen, PaintJob, Pass, build_scene, build_scene_at, layer_bounds, shutter_offsets,
     to_peniko,
 };
 pub use vello::kurbo;

@@ -359,6 +359,7 @@ impl Projected<'_> {
             image,
             luma: None,
             blend: None,
+            passes: Vec::new(),
             paint: Some(PaintJob {
                 matrix: [row(0), row(1), row(2)],
                 ..job

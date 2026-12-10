@@ -11,8 +11,8 @@ use crate::project::{Plane, Projected, Projection, depth_order};
 use crate::text::{TextCtx, draw_text};
 use kinetik_anim::{active_camera, evaluate_transform, world_matrices};
 use kinetik_core::{
-    BlendMode, BlurDimensions, Color, Composition, Effect, FillRule, Gradient, Layer, LayerKind,
-    LineJoin, Mask, MaskMode, MatteMode, Project, Tempo,
+    BlendMode, BlurDimensions, Color, Composition, EchoOperator, Effect, FillRule, Gradient, Layer,
+    LayerKind, LineJoin, Mask, MaskMode, MatteMode, Project, Tempo,
 };
 use kinetik_shapes::{Brush, DrawOp, PaintStyle, affine_from_mat4, evaluate_shape};
 use kinetik_text::FontDb;
@@ -234,6 +234,7 @@ fn feathered_mask(
         paint: None,
         luma: None,
         blend: None,
+        passes: Vec::new(),
     })
 }
 
@@ -434,6 +435,7 @@ fn draw_layers(
                 image,
                 paint: None,
                 luma: None,
+                passes: Vec::new(),
                 blend: gpu_blend(e.layer.blend).map(|mode| BlendJob {
                     mode,
                     seed: (e.index as u32).wrapping_mul(2_654_435_761),
@@ -451,7 +453,7 @@ fn draw_layers(
     while k < entries.len() {
         let e = entries[k];
         if !matches!(e.space, Space::Projected(_)) {
-            draw_entry(cx, e.layer, e.space, e.matte, scene, ctx);
+            draw_echoed(cx, e, scene, ctx);
             k += 1;
             continue;
         }
@@ -490,6 +492,70 @@ fn draw_layers(
             let (e, _) = run[j];
             draw_entry(cx, e.layer, e.space, e.matte, scene, ctx);
         }
+    }
+}
+
+/// Un calque avec son effet Echo : copies à `t + k · time` (k = 1 … count), d'intensité
+/// `start × decay^k`, derrière (Composite In Back), devant (In Front) ou ajoutées (Add, Screen).
+fn draw_echoed(cx: &CompCtx<'_>, e: Entry<'_>, scene: &mut dyn Canvas, ctx: &mut TextCtx<'_>) {
+    let tempo = cx.comp.tempo.as_ref();
+    let t = e.layer.local_time(cx.layer_time(e.layer), tempo);
+    let echo = e.layer.effects.iter().find_map(|f| match f {
+        Effect::Echo {
+            time,
+            count,
+            start_intensity,
+            decay,
+            operator,
+        } => Some((
+            kinetik_anim::value_at(time, t, tempo),
+            kinetik_anim::value_at(count, t, tempo)
+                .round()
+                .clamp(0.0, 64.0) as usize,
+            kinetik_anim::value_at(start_intensity, t, tempo).clamp(0.0, 1.0),
+            kinetik_anim::value_at(decay, t, tempo).clamp(0.0, 1.0),
+            *operator,
+        )),
+        _ => None,
+    });
+    let Some((tau, n, i0, decay, operator)) = echo else {
+        draw_entry(cx, e.layer, e.space, e.matte, scene, ctx);
+        return;
+    };
+    let mut plain = e.layer.clone();
+    plain.effects.retain(|f| !matches!(f, Effect::Echo { .. }));
+    let blend = match operator {
+        EchoOperator::Add => compose(Compose::Plus),
+        EchoOperator::Screen => PenikoBlend::new(Mix::Screen, Compose::SrcOver),
+        _ => PenikoBlend::default(),
+    };
+    let echoes = |scene: &mut dyn Canvas, ctx: &mut TextCtx<'_>| {
+        for k in (1..=n).rev() {
+            let tk = cx.t + k as f64 * tau;
+            let at = CompCtx { t: tk, ..*cx };
+            let space = match e.space {
+                Space::Flat(_) => {
+                    Space::Flat(cx.base * affine_from_mat4(world_matrices(cx.comp, tk)[e.index]))
+                }
+                p => p,
+            };
+            let a = (i0 * decay.powi(k as i32)) as f32;
+            scene.push_layer(blend, a, cx.base, &cx.bounds);
+            draw_entry(&at, &plain, space, e.matte, scene, ctx);
+            scene.pop_layer();
+        }
+    };
+    let current = |scene: &mut dyn Canvas, ctx: &mut TextCtx<'_>| {
+        scene.push_layer(PenikoBlend::default(), i0 as f32, cx.base, &cx.bounds);
+        draw_entry(cx, &plain, e.space, e.matte, scene, ctx);
+        scene.pop_layer();
+    };
+    if operator == EchoOperator::CompositeInBack {
+        echoes(scene, ctx);
+        current(scene, ctx);
+    } else {
+        current(scene, ctx);
+        echoes(scene, ctx);
     }
 }
 
@@ -593,6 +659,7 @@ fn luma_offscreen(
         paint: None,
         luma: Some(inverted),
         blend: None,
+        passes: Vec::new(),
     })
 }
 
@@ -696,6 +763,7 @@ fn draw_in_space(
                     ctx,
                 );
             }
+            content_effects(cx, layer, local_t, a, canvas, ctx);
         }
         Space::Projected(proj) => {
             let mut jobs = Vec::new();
@@ -721,9 +789,236 @@ fn draw_in_space(
                 let all = Rect::new(-1e6, -1e6, 1e6, 1e6);
                 apply_masks(&mut pc, &layer.masks, local_t, tempo, id, id, &all, ctx);
             }
+            content_effects(cx, layer, local_t, id, &mut pc, ctx);
             ctx.offscreen.extend(jobs);
         }
     }
+}
+
+/// Vrai si un effet du calque travaille sur son contenu dans une couche isolée.
+fn has_content_effects(layer: &Layer) -> bool {
+    layer.effects.iter().any(|e| {
+        matches!(
+            e,
+            Effect::Fill { .. }
+                | Effect::GradientRamp { .. }
+                | Effect::LinearWipe { .. }
+                | Effect::RadialWipe { .. }
+        )
+    })
+}
+
+/// Effets appliqués au contenu dans le repère du calque (`a` : calque → canevas), dans l'ordre
+/// de la pile : Gradient Ramp (sur la boîte du calque), Fill (couleur, alpha conservé), Linear
+/// Wipe et Radial Wipe (dégradés d'alpha en `DestIn`).
+fn content_effects(
+    cx: &CompCtx<'_>,
+    layer: &Layer,
+    t: f64,
+    a: Affine,
+    canvas: &mut dyn Canvas,
+    ctx: &mut TextCtx<'_>,
+) {
+    if !has_content_effects(layer) {
+        return;
+    }
+    let tempo = cx.comp.tempo.as_ref();
+    let v = |p: &kinetik_core::Property<f64>| kinetik_anim::value_at(p, t, tempo);
+    let Some(rect) = layer_bounds(cx.project, cx.comp, layer, cx.layer_time(layer), ctx.fonts)
+    else {
+        return;
+    };
+    let big = rect.inflate(rect.width() + 1e3, rect.height() + 1e3);
+    for e in &layer.effects {
+        match e {
+            Effect::GradientRamp {
+                start,
+                start_color,
+                end,
+                end_color,
+                radial,
+                blend,
+            } => {
+                let (p0, p1) = (
+                    kinetik_anim::value_at(start, t, tempo),
+                    kinetik_anim::value_at(end, t, tempo),
+                );
+                let op = (1.0 - v(blend) / 100.0).clamp(0.0, 1.0);
+                let stops = [
+                    (
+                        0.0f32,
+                        to_peniko(kinetik_anim::value_at(start_color, t, tempo), 1.0),
+                    ),
+                    (
+                        1.0f32,
+                        to_peniko(kinetik_anim::value_at(end_color, t, tempo), 1.0),
+                    ),
+                ];
+                let g = if *radial {
+                    peniko::Gradient::new_radial((p0.x, p0.y), p0.distance(p1) as f32)
+                } else {
+                    peniko::Gradient::new_linear((p0.x, p0.y), (p1.x, p1.y))
+                }
+                .with_stops(stops.as_slice());
+                canvas.push_layer(PenikoBlend::default(), op as f32, a, &big);
+                canvas.fill(Fill::NonZero, a, &g, None, &rect);
+                canvas.pop_layer();
+            }
+            Effect::Fill { color, opacity } => {
+                let c = to_peniko(kinetik_anim::value_at(color, t, tempo), 1.0);
+                let op = (v(opacity) / 100.0).clamp(0.0, 1.0) as f32;
+                canvas.push_layer(compose(Compose::SrcAtop), op, a, &big);
+                canvas.fill(Fill::NonZero, a, c, None, &big);
+                canvas.pop_layer();
+            }
+            Effect::LinearWipe {
+                completion,
+                angle,
+                feather,
+            } => {
+                let c = (v(completion) / 100.0).clamp(0.0, 1.0);
+                let ang = v(angle).to_radians();
+                let d = vello::kurbo::Vec2::new(ang.sin(), -ang.cos());
+                let proj: Vec<f64> = [
+                    rect.origin(),
+                    vello::kurbo::Point::new(rect.x1, rect.y0),
+                    vello::kurbo::Point::new(rect.x1, rect.y1),
+                    vello::kurbo::Point::new(rect.x0, rect.y1),
+                ]
+                .iter()
+                .map(|p| p.to_vec2().dot(d))
+                .collect();
+                let (lo, hi) = (
+                    proj.iter().copied().fold(f64::INFINITY, f64::min),
+                    proj.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+                );
+                let f = v(feather).max(0.01);
+                // Bord : rien d'effacé à 0 %, tout à 100 % (feather compris).
+                let edge = lo - f / 2.0 + c * (hi - lo + f);
+                let p0 = (d * (edge - f / 2.0)).to_point();
+                let p1 = (d * (edge + f / 2.0)).to_point();
+                let g = peniko::Gradient::new_linear(p0, p1).with_stops(
+                    [
+                        (0.0f32, peniko::Color::TRANSPARENT),
+                        (1.0f32, peniko::Color::WHITE),
+                    ]
+                    .as_slice(),
+                );
+                canvas.push_layer(compose(Compose::DestIn), 1.0, a, &big);
+                canvas.fill(Fill::NonZero, a, &g, None, &big);
+                canvas.pop_layer();
+            }
+            Effect::RadialWipe {
+                completion,
+                start_angle,
+                center,
+                feather,
+                counterclockwise,
+            } => {
+                let c = (v(completion) / 100.0).clamp(0.0, 1.0) as f32;
+                let ctr = kinetik_anim::value_at(center, t, tempo);
+                let f = (v(feather) / 360.0).clamp(0.0, 1.0) as f32;
+                // 0° = midi, sens horaire (repère Y vers le bas : angle de Vello − 90°).
+                let start = (v(start_angle) - 90.0).to_radians() as f32;
+                let tau = std::f32::consts::TAU;
+                let clear = peniko::Color::TRANSPARENT;
+                let white = peniko::Color::WHITE;
+                let (g, stops) = if *counterclockwise {
+                    let e = (1.0 - c).clamp(0.0, 1.0);
+                    (
+                        peniko::Gradient::new_sweep((ctr.x, ctr.y), start, start + tau),
+                        [
+                            (0.0f32, white),
+                            ((e - f).max(0.0), white),
+                            (e, clear),
+                            (1.0, clear),
+                        ],
+                    )
+                } else {
+                    (
+                        peniko::Gradient::new_sweep((ctr.x, ctr.y), start, start + tau),
+                        [
+                            (0.0f32, clear),
+                            (c, clear),
+                            ((c + f).min(1.0), white),
+                            (1.0, white),
+                        ],
+                    )
+                };
+                // Angles de l'atan2 dans [0, 2π[ : le dégradé boucle (Repeat) pour un départ
+                // quelconque.
+                let g = g
+                    .with_stops(stops.as_slice())
+                    .with_extend(peniko::Extend::Repeat);
+                canvas.push_layer(compose(Compose::DestIn), 1.0, a, &big);
+                if c < 1.0 {
+                    canvas.fill(Fill::NonZero, a, &g, None, &big);
+                }
+                canvas.pop_layer();
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Passes GPU d'un calque (Tint, flou directionnel, Turbulent Displace) dans l'ordre de la
+/// pile, et la marge (px de sortie) dont elles débordent.
+fn pixel_passes(layer: &Layer, t: f64, tempo: Option<&Tempo>, scale: f64) -> (Vec<Pass>, f64) {
+    let v = |p: &kinetik_core::Property<f64>| kinetik_anim::value_at(p, t, tempo);
+    let srgb = |c: Color| {
+        let [r, g, b, _] = c.to_srgb();
+        [r, g, b]
+    };
+    let mut passes = Vec::new();
+    let mut margin: f64 = 0.0;
+    for e in &layer.effects {
+        match e {
+            Effect::Tint {
+                black,
+                white,
+                amount,
+            } => passes.push(Pass::Tint {
+                black: srgb(kinetik_anim::value_at(black, t, tempo)),
+                white: srgb(kinetik_anim::value_at(white, t, tempo)),
+                amount: (v(amount) / 100.0).clamp(0.0, 1.0) as f32,
+            }),
+            Effect::DirectionalBlur { direction, length } => {
+                let sigma = v(length).max(0.0) / 2.0 * scale;
+                if sigma > 0.1 {
+                    // 0° : flou vertical (AE).
+                    let a = v(direction).to_radians();
+                    passes.push(Pass::Directional {
+                        dir: [a.sin() as f32, -a.cos() as f32],
+                        sigma: sigma as f32,
+                    });
+                    margin += 3.0 * sigma;
+                }
+            }
+            Effect::TurbulentDisplace {
+                amount,
+                size,
+                offset,
+                complexity,
+                evolution,
+                seed,
+            } => {
+                let off = kinetik_anim::value_at(offset, t, tempo);
+                let amount = v(amount) * scale;
+                passes.push(Pass::Displace {
+                    amount: amount as f32,
+                    size: (v(size).max(1.0) * scale) as f32,
+                    origin: [0.0, 0.0],
+                    offset: [(off.x / 100.0) as f32, (off.y / 100.0) as f32],
+                    evolution: (v(evolution) / 360.0) as f32,
+                    octaves: v(complexity).round().clamp(1.0, 8.0) as u32,
+                    seed: *seed,
+                });
+                margin += amount.abs();
+            }
+            _ => {}
+        }
+    }
+    (passes, margin)
 }
 
 /// Un calque : opacité et mode de fusion (couche isolée), flou hors écran, contenu, masques.
@@ -769,16 +1064,86 @@ fn draw_one(
     let masked = layer.masks.iter().any(|m| m.mode != MaskMode::None);
     let scale = space.scale(local.unwrap_or_default(), cx.base);
     let sigma = blur_sigma(layer, local_t, tempo, scale);
-    let blurred = sigma.0 > 0.1 || sigma.1 > 0.1;
-    let isolated = opacity < 1.0 || layer.blend != BlendMode::Normal || masked || blurred;
+    let (passes, margin) = pixel_passes(layer, local_t, tempo, scale);
+    let processed = sigma.0 > 0.1 || sigma.1 > 0.1 || !passes.is_empty();
+    let v = |p: &kinetik_core::Property<f64>| kinetik_anim::value_at(p, local_t, tempo);
+    let shadow = layer.effects.iter().find_map(|e| match e {
+        Effect::DropShadow {
+            color,
+            opacity,
+            direction,
+            distance,
+            softness,
+        } => Some((
+            kinetik_anim::value_at(color, local_t, tempo),
+            (v(opacity) / 100.0).clamp(0.0, 1.0),
+            v(direction),
+            v(distance) * scale,
+            v(softness).max(0.0) / 2.0 * scale,
+        )),
+        _ => None,
+    });
+    let glow = layer.effects.iter().find_map(|e| match e {
+        Effect::Glow {
+            threshold,
+            radius,
+            intensity,
+        } => Some((
+            (v(threshold) / 100.0).clamp(0.0, 1.0),
+            v(radius).max(0.0) / 2.0 * scale,
+            v(intensity).max(0.0),
+        )),
+        _ => None,
+    });
+    let isolated = opacity < 1.0
+        || layer.blend != BlendMode::Normal
+        || masked
+        || processed
+        || has_content_effects(layer)
+        || shadow.is_some()
+        || glow.is_some();
     if isolated {
         scene.push_layer(blend_mode(layer.blend), opacity as f32, cx.base, &cx.bounds);
     }
-    if blurred {
-        // Flou : le calque (masques compris) est rendu hors écran dans sa boîte élargie de
-        // 3σ, flouté sur le GPU, puis posé comme une image.
-        let projective = scene.is_projective();
-        if let Some(off) = offscreen_layer(cx, layer, local_t, ctx, space, local, sigma, projective)
+    let projective = scene.is_projective();
+    if let Some((color, op, dir, dist, soft)) = shadow {
+        // Ombre portée : silhouette colorée, floutée, décalée, sous le calque (0° = vers le haut).
+        let fx = OffscreenFx {
+            silhouette: Some(color),
+            ..OffscreenFx::default()
+        };
+        if let Some(off) = offscreen_layer(
+            cx,
+            layer,
+            local_t,
+            ctx,
+            space,
+            local,
+            (soft, soft),
+            projective,
+            fx,
+        ) {
+            let a = dir.to_radians();
+            let at = Affine::translate((
+                f64::from(off.x) + a.sin() * dist,
+                f64::from(off.y) - a.cos() * dist,
+            ));
+            scene.push_layer(PenikoBlend::default(), op as f32, cx.base, &cx.bounds);
+            scene.draw_image(&off.image, at);
+            scene.pop_layer();
+            ctx.offscreen.push(off);
+        }
+    }
+    if processed {
+        // Flou et passes : le calque (masques compris) est rendu hors écran dans sa boîte
+        // élargie, traité sur le GPU, puis posé comme une image.
+        let fx = OffscreenFx {
+            passes,
+            margin,
+            silhouette: None,
+        };
+        if let Some(off) =
+            offscreen_layer(cx, layer, local_t, ctx, space, local, sigma, projective, fx)
         {
             let at = Affine::translate((f64::from(off.x), f64::from(off.y)));
             scene.draw_image(&off.image, at);
@@ -786,6 +1151,35 @@ fn draw_one(
         }
     } else {
         draw_in_space(cx, layer, local_t, space, cx.base, scene, ctx);
+    }
+    if let Some((threshold, sigma, intensity)) = glow {
+        // Glow : zones claires floutées, ajoutées (Add) par-dessus ; intensité > 1 : répétée.
+        let fx = OffscreenFx {
+            passes: vec![Pass::Threshold(threshold as f32)],
+            ..OffscreenFx::default()
+        };
+        if let Some(off) = offscreen_layer(
+            cx,
+            layer,
+            local_t,
+            ctx,
+            space,
+            local,
+            (sigma, sigma),
+            projective,
+            fx,
+        ) {
+            let at = Affine::translate((f64::from(off.x), f64::from(off.y)));
+            let mut left = intensity;
+            while left > 1e-3 {
+                let a = left.min(1.0);
+                scene.push_layer(compose(Compose::Plus), a as f32, cx.base, &cx.bounds);
+                scene.draw_image(&off.image, at);
+                scene.pop_layer();
+                left -= a;
+            }
+            ctx.offscreen.push(off);
+        }
     }
     if isolated {
         scene.pop_layer();
@@ -809,6 +1203,38 @@ pub struct Offscreen {
     pub luma: Option<bool>,
     /// Fusion avec l'arrière-plan (`blend.wgsl`) : `scene` est alors le calque seul.
     pub blend: Option<BlendJob>,
+    /// Passes d'effets (`pass.wgsl`) appliquées dans l'ordre avant le flou gaussien.
+    pub passes: Vec<Pass>,
+}
+
+/// Passe d'effet sur un calque rendu hors écran (couleurs sRGB de 0 à 1).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Pass {
+    Copy,
+    /// Tint : la luminance va de `black` à `white`, mélangée à l'original selon `amount`.
+    Tint {
+        black: [f32; 3],
+        white: [f32; 3],
+        amount: f32,
+    },
+    /// Seuil du Glow (luminance 0–1).
+    Threshold(f32),
+    /// Flou gaussien le long de `dir` (vecteur unitaire, px), écart type `sigma`.
+    Directional {
+        dir: [f32; 2],
+        sigma: f32,
+    },
+    /// Turbulent Displace : `amount` px, motif de `size` px, `origin` de la zone dans le repère
+    /// du motif, `evolution` en tours.
+    Displace {
+        amount: f32,
+        size: f32,
+        origin: [f32; 2],
+        offset: [f32; 2],
+        evolution: f32,
+        octaves: u32,
+        seed: u32,
+    },
 }
 
 /// Mode de fusion calculé sur le GPU : l'arrière-plan (calques de la comp en dessous) et le
@@ -928,11 +1354,16 @@ fn offscreen_layer(
     local: Option<Rect>,
     sigma: (f64, f64),
     projective: bool,
+    fx: OffscreenFx,
 ) -> Option<Offscreen> {
     let local = local?;
-    // Zone : boîte du calque élargie de 3σ, limitée à la sortie (ou à la comp dans un plan
-    // projeté) élargie de 3σ : un contenu juste hors champ déborde dans l'image en se floutant.
-    let (mx, my) = (3.0 * sigma.0 + 2.0, 3.0 * sigma.1 + 2.0);
+    // Zone : boîte du calque élargie de 3σ (et des débordements des passes), limitée à la
+    // sortie (ou à la comp dans un plan projeté) élargie d'autant : un contenu juste hors
+    // champ déborde dans l'image en se floutant.
+    let (mx, my) = (
+        3.0 * sigma.0 + 2.0 + fx.margin,
+        3.0 * sigma.1 + 2.0 + fx.margin,
+    );
     let limit = if projective {
         cx.base.transform_rect_bbox(cx.bounds)
     } else {
@@ -954,6 +1385,50 @@ fn offscreen_layer(
         p @ Space::Projected(_) => p,
     };
     draw_in_space(cx, layer, local_t, shifted, shift * cx.base, &mut sub, ctx);
+    if let Some(c) = fx.silhouette {
+        // Ombre portée : la silhouette du calque, de la couleur de l'ombre.
+        let all = Rect::new(0.0, 0.0, f64::from(width), f64::from(height));
+        sub.push_layer(
+            Fill::NonZero,
+            compose(Compose::SrcIn),
+            1.0,
+            Affine::IDENTITY,
+            &all,
+        );
+        sub.fill(
+            Fill::NonZero,
+            Affine::IDENTITY,
+            to_peniko(c, 1.0),
+            None,
+            &all,
+        );
+        sub.pop_layer();
+    }
+    let passes = fx
+        .passes
+        .into_iter()
+        .map(|p| match p {
+            // Motif du déplacement fixé dans le repère du canevas, pas de la zone.
+            Pass::Displace {
+                amount,
+                size,
+                offset,
+                evolution,
+                octaves,
+                seed,
+                ..
+            } => Pass::Displace {
+                amount,
+                size,
+                origin: [x0 as f32, y0 as f32],
+                offset,
+                evolution,
+                octaves,
+                seed,
+            },
+            p => p,
+        })
+        .collect();
     Some(Offscreen {
         scene: sub,
         x: x0 as i32,
@@ -965,7 +1440,18 @@ fn offscreen_layer(
         paint: None,
         luma: None,
         blend: None,
+        passes,
     })
+}
+
+/// Traitements d'un rendu hors écran de calque.
+#[derive(Debug, Default)]
+struct OffscreenFx {
+    passes: Vec<Pass>,
+    /// Débordement des passes (px).
+    margin: f64,
+    /// Silhouette de cette couleur (ombre portée).
+    silhouette: Option<Color>,
 }
 
 /// Image d'une comp : scène principale et rendus hors écran à exécuter avant elle (dans

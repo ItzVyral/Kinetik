@@ -4,7 +4,7 @@
 //! que la scène principale dessine (`Renderer::override_image`).
 
 use crate::gpu::GpuError;
-use crate::scene::{Frame, Offscreen, PaintJob};
+use crate::scene::{Frame, Offscreen, PaintJob, Pass};
 use vello::peniko::Color as PenikoColor;
 use vello::{AaConfig, RenderParams, Renderer, wgpu};
 
@@ -29,6 +29,7 @@ pub(crate) struct Blur {
     paint: wgpu::ComputePipeline,
     luma: wgpu::ComputePipeline,
     blend: wgpu::ComputePipeline,
+    effects: wgpu::ComputePipeline,
     slots: Vec<Slot>,
 }
 
@@ -117,6 +118,7 @@ impl Blur {
             paint: pipeline(device, include_str!("paint.wgsl"), "paint"),
             luma: pipeline(device, include_str!("luma.wgsl"), "luma"),
             blend: pipeline(device, include_str!("blend.wgsl"), "blend"),
+            effects: pipeline(device, include_str!("pass.wgsl"), "apply"),
             slots: Vec::new(),
         }
     }
@@ -199,6 +201,62 @@ impl Blur {
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, &group, &[]);
         pass.dispatch_workgroups(size.0.div_ceil(16), size.1.div_ceil(16), 1);
+    }
+
+    /// Paramètres de `pass.wgsl` (disposition de `Params`).
+    fn pass_params(device: &wgpu::Device, queue: &wgpu::Queue, pass: &Pass) -> wgpu::Buffer {
+        let mut b = [0u8; 64];
+        let mut put = |at: usize, v: [u8; 4]| b[at..at + 4].copy_from_slice(&v);
+        let (kind, octaves, seed, a, bb, c): (u32, u32, u32, [f32; 4], [f32; 4], [f32; 4]) =
+            match *pass {
+                Pass::Copy => (0, 0, 0, [0.0; 4], [0.0; 4], [0.0; 4]),
+                Pass::Tint {
+                    black,
+                    white,
+                    amount,
+                } => (
+                    1,
+                    0,
+                    0,
+                    [black[0], black[1], black[2], 0.0],
+                    [white[0], white[1], white[2], 0.0],
+                    [amount, 0.0, 0.0, 0.0],
+                ),
+                Pass::Threshold(t) => (2, 0, 0, [t, 0.0, 0.0, 0.0], [0.0; 4], [0.0; 4]),
+                Pass::Directional { dir, sigma } => {
+                    (3, 0, 0, [dir[0], dir[1], sigma, 0.0], [0.0; 4], [0.0; 4])
+                }
+                Pass::Displace {
+                    amount,
+                    size,
+                    origin,
+                    offset,
+                    evolution,
+                    octaves,
+                    seed,
+                } => (
+                    4,
+                    octaves,
+                    seed,
+                    [amount, size, origin[0], origin[1]],
+                    [offset[0], offset[1], evolution, 0.0],
+                    [0.0; 4],
+                ),
+            };
+        put(0, kind.to_le_bytes());
+        put(4, octaves.to_le_bytes());
+        put(8, seed.to_le_bytes());
+        for (k, v) in a.iter().chain(&bb).chain(&c).enumerate() {
+            put(16 + 4 * k, v.to_le_bytes());
+        }
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("kinetik-pass-params"),
+            size: 64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&buffer, 0, &b);
+        buffer
     }
 
     fn params(device: &wgpu::Device, queue: &wgpu::Queue, sigma: f64) -> wgpu::Buffer {
@@ -356,26 +414,53 @@ impl Blur {
                 );
                 continue;
             }
-            let (px, py) = (
-                Self::params(device, queue, off.sigma.0),
-                Self::params(device, queue, off.sigma.1),
-            );
-            self.pass(
-                device,
-                &mut encoder,
-                &self.horizontal,
-                (&slot.target, &slot.mid),
-                &px,
-                size,
-            );
-            self.pass(
-                device,
-                &mut encoder,
-                &self.vertical,
-                (&slot.mid, &slot.out_view),
-                &py,
-                size,
-            );
+            // Passes d'effets dans l'ordre (alternance de deux textures), puis flou gaussien ou
+            // copie vers la sortie.
+            let (mut src, mut dst) = (&slot.target, &slot.second);
+            for p in &off.passes {
+                let params = Self::pass_params(device, queue, p);
+                self.pass(
+                    device,
+                    &mut encoder,
+                    &self.effects,
+                    (src, dst),
+                    &params,
+                    size,
+                );
+                std::mem::swap(&mut src, &mut dst);
+            }
+            if off.sigma.0 > 0.1 || off.sigma.1 > 0.1 {
+                let (px, py) = (
+                    Self::params(device, queue, off.sigma.0),
+                    Self::params(device, queue, off.sigma.1),
+                );
+                self.pass(
+                    device,
+                    &mut encoder,
+                    &self.horizontal,
+                    (src, &slot.mid),
+                    &px,
+                    size,
+                );
+                self.pass(
+                    device,
+                    &mut encoder,
+                    &self.vertical,
+                    (&slot.mid, &slot.out_view),
+                    &py,
+                    size,
+                );
+            } else {
+                let copy = Self::pass_params(device, queue, &Pass::Copy);
+                self.pass(
+                    device,
+                    &mut encoder,
+                    &self.effects,
+                    (src, &slot.out_view),
+                    &copy,
+                    size,
+                );
+            }
             queue.submit([encoder.finish()]);
             renderer.override_image(
                 &off.image,
