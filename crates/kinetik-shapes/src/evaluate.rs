@@ -13,13 +13,14 @@
 
 use crate::generators::{self, Polystar};
 use crate::geometry::{affine_from_mat4, to_bez_path};
+use crate::modifiers;
 use crate::trim::{trim_paths, trim_range};
 use kinetik_anim::{evaluate_transform, value_at};
 use kinetik_core::{
-    Color, FillRule, Gradient, GradientKind, LineCap, LineJoin, Property, ShapeItem, ShapeLayer,
-    Tempo, TrimMode,
+    Color, FillRule, Gradient, GradientKind, LineCap, LineJoin, Property, RepeaterComposite,
+    ShapeItem, ShapeLayer, Tempo, TrimMode,
 };
-use kurbo::{Affine, BezPath, Cap, Join, Point, Stroke};
+use kurbo::{Affine, BezPath, Cap, Join, Point, Stroke, Vec2};
 use std::ops::Range;
 
 /// Pinceau, en couleurs **linéaires**, coordonnées dans le repère de l'opération.
@@ -154,8 +155,54 @@ fn gradient_brush(kind: GradientKind, start: Point, end: Point, stops: Gradient)
     }
 }
 
+/// Matrice de la copie d'indice `idx` d'un Repeater (repère du groupe) :
+/// `M^⌊idx⌋ · P(fract)`, avec `M = T(position) · T(ancrage) · R · S · T(−ancrage)` et `P` la même
+/// transformation partielle (fraction de la position, de la rotation, puissance de l'échelle).
+fn repeater_matrix(anchor: Point, position: Vec2, scale: Vec2, rotation: f64, idx: f64) -> Affine {
+    let step = |f: f64| {
+        Affine::translate(position * f)
+            * Affine::translate(anchor.to_vec2())
+            * Affine::rotate((rotation * f).to_radians())
+            * Affine::scale_non_uniform(
+                (scale.x / 100.0).abs().powf(f) * (scale.x / 100.0).signum(),
+                (scale.y / 100.0).abs().powf(f) * (scale.y / 100.0).signum(),
+            )
+            * Affine::translate(-anchor.to_vec2())
+    };
+    let m = step(1.0);
+    let k = idx.floor();
+    let f = idx - k;
+    let mut out = Affine::IDENTITY;
+    let unit = if k >= 0.0 {
+        m
+    } else if invertible(m) {
+        m.inverse()
+    } else {
+        return Affine::scale(0.0);
+    };
+    for _ in 0..(k.abs() as usize).min(10_000) {
+        out *= unit;
+    }
+    if f > 0.0 { out * step(f) } else { out }
+}
+
 fn walk(items: &[ShapeItem], acc: Affine, opacity: f64, ctx: &mut Ctx<'_>) {
     let scope = ctx.slots.len();
+    let paint_scope = ctx.paints.len();
+    // Applique `f` à chaque chemin au-dessus (repère du groupe).
+    let modify = |ctx: &mut Ctx<'_>, f: &dyn Fn(BezPath, usize) -> BezPath| {
+        if !invertible(acc) {
+            return;
+        }
+        let to_group = acc.inverse();
+        for (k, slot) in ctx.slots[scope..].iter_mut().enumerate() {
+            let local = (to_group * slot.to_layer) * std::mem::take(&mut slot.path);
+            *slot = Slot {
+                path: f(local, k),
+                to_layer: acc,
+            };
+        }
+    };
     for item in items {
         let paint =
             |ctx: &Ctx<'_>, brush: Brush, op: &Property<f64>, style: PaintStyle| PendingPaint {
@@ -252,6 +299,155 @@ fn walk(items: &[ShapeItem], acc: Affine, opacity: f64, ctx: &mut Ctx<'_>) {
                 for (slot, path) in ctx.slots[scope..].iter_mut().zip(trimmed) {
                     *slot = Slot {
                         path,
+                        to_layer: acc,
+                    };
+                }
+            }
+            ShapeItem::Repeater {
+                copies,
+                offset,
+                composite,
+                anchor,
+                position,
+                scale,
+                rotation,
+                start_opacity,
+                end_opacity,
+            } => {
+                if !invertible(acc) {
+                    continue;
+                }
+                let n = ctx.f(copies).round().clamp(0.0, 10_000.0) as usize;
+                let off = ctx.f(offset);
+                let (a, p, sc, r) = (
+                    ctx.pt(anchor),
+                    ctx.v(position),
+                    ctx.v(scale),
+                    ctx.f(rotation),
+                );
+                let (so, eo) = (ctx.f(start_opacity) / 100.0, ctx.f(end_opacity) / 100.0);
+                let base_slots: Vec<Slot> = ctx.slots.drain(scope..).collect();
+                let base_paints: Vec<PendingPaint> = ctx.paints.drain(paint_scope..).collect();
+                let to_group = acc.inverse();
+                let mut per_copy: Vec<Vec<PendingPaint>> = Vec::with_capacity(n);
+                for k in 0..n {
+                    let m = repeater_matrix(
+                        a,
+                        Vec2::new(p.x, p.y),
+                        Vec2::new(sc.x, sc.y),
+                        r,
+                        k as f64 + off,
+                    );
+                    let w = acc * m * to_group;
+                    let start = ctx.slots.len();
+                    for sl in &base_slots {
+                        ctx.slots.push(Slot {
+                            path: sl.path.clone(),
+                            to_layer: w * sl.to_layer,
+                        });
+                    }
+                    let op = if n > 1 {
+                        so + (eo - so) * k as f64 / (n - 1) as f64
+                    } else {
+                        so
+                    }
+                    .clamp(0.0, 1.0);
+                    per_copy.push(
+                        base_paints
+                            .iter()
+                            .map(|pp| PendingPaint {
+                                transform: w * pp.transform,
+                                slots: pp.slots.start - scope + start..pp.slots.end - scope + start,
+                                brush: pp.brush.clone(),
+                                opacity: pp.opacity * op,
+                                style: pp.style.clone(),
+                            })
+                            .collect(),
+                    );
+                }
+                // Une peinture ajoutée plus tôt est dessinée au-dessus : « Below » met la
+                // première copie au-dessus, « Above » la dernière.
+                if *composite == RepeaterComposite::Above {
+                    per_copy.reverse();
+                }
+                ctx.paints.extend(per_copy.into_iter().flatten());
+            }
+            ShapeItem::OffsetPaths {
+                amount,
+                join,
+                miter_limit,
+            } => {
+                let (d, m) = (ctx.f(amount), ctx.f(miter_limit));
+                modify(ctx, &|p, _| modifiers::offset(&p, d, *join, m));
+            }
+            ShapeItem::RoundCorners { radius } => {
+                let r = ctx.f(radius);
+                modify(ctx, &|p, _| modifiers::round_corners(&p, r));
+            }
+            ShapeItem::ZigZag {
+                size,
+                ridges,
+                smooth,
+            } => {
+                let (sz, rg) = (ctx.f(size), ctx.f(ridges));
+                modify(ctx, &|p, _| modifiers::zig_zag(&p, sz, rg, *smooth));
+            }
+            ShapeItem::PuckerBloat { amount } => {
+                let a = ctx.f(amount);
+                modify(ctx, &|p, _| modifiers::pucker_bloat(&p, a));
+            }
+            ShapeItem::Twist { angle, center } => {
+                let (a, c) = (ctx.f(angle), ctx.pt(center));
+                modify(ctx, &|p, _| modifiers::twist(&p, a, c));
+            }
+            ShapeItem::WigglePaths {
+                size,
+                detail,
+                speed,
+                correlation,
+                temporal_phase,
+                spatial_phase,
+                seed,
+                smooth,
+            } => {
+                let w = modifiers::Wiggle {
+                    size: ctx.f(size),
+                    detail: ctx.f(detail),
+                    speed: ctx.f(speed),
+                    correlation: (ctx.f(correlation) / 100.0).clamp(0.0, 1.0),
+                    temporal_phase: ctx.f(temporal_phase),
+                    spatial_phase: ctx.f(spatial_phase),
+                    seed: *seed,
+                    smooth: *smooth,
+                };
+                let t = ctx.t;
+                modify(ctx, &|p, k| {
+                    let w = modifiers::Wiggle {
+                        seed: w.seed.wrapping_add(k as u32 * 7919),
+                        ..w
+                    };
+                    modifiers::wiggle(&p, &w, t)
+                });
+            }
+            ShapeItem::MergePaths { mode } => {
+                if !invertible(acc) || ctx.slots.len() <= scope {
+                    continue;
+                }
+                let to_group = acc.inverse();
+                let local: Vec<BezPath> = ctx.slots[scope..]
+                    .iter()
+                    .map(|s| (to_group * s.to_layer) * s.path.clone())
+                    .collect();
+                let merged = modifiers::merge(&local, *mode);
+                // Un seul chemin résultant ; les autres places restent vides (les peintures
+                // au-dessus gardent leurs plages).
+                for (k, slot) in ctx.slots[scope..].iter_mut().enumerate() {
+                    *slot = Slot {
+                        path: if k == 0 {
+                            merged.clone()
+                        } else {
+                            BezPath::new()
+                        },
                         to_layer: acc,
                     };
                 }
@@ -396,6 +592,65 @@ mod tests {
 
     const RED: Color = Color::linear(1.0, 0.0, 0.0, 1.0);
     const BLUE: Color = Color::linear(0.0, 0.0, 1.0, 1.0);
+
+    #[test]
+    fn repeater_copies_paths_and_paints() {
+        // Rectangle rempli, 3 copies décalées de 20 px, opacité 100 % → 40 %.
+        let layer = shape(vec![ShapeGroup::new(vec![
+            ShapeItem::rect(DVec2::new(10.0, 10.0), DVec2::ZERO, 0.0),
+            ShapeItem::fill(RED),
+            ShapeItem::Repeater {
+                copies: 3.0.into(),
+                offset: 0.0.into(),
+                composite: RepeaterComposite::Below,
+                anchor: DVec2::ZERO.into(),
+                position: DVec2::new(20.0, 0.0).into(),
+                scale: DVec2::splat(100.0).into(),
+                rotation: 0.0.into(),
+                start_opacity: 100.0.into(),
+                end_opacity: 40.0.into(),
+            },
+        ])]);
+        let ops = evaluate_shape(&layer, 0.0, None);
+        assert_eq!(ops.len(), 3);
+        // « Below » : la première copie est au-dessus, donc dessinée en dernier.
+        let xs: Vec<f64> = ops
+            .iter()
+            .map(|o| {
+                o.transform
+                    .transform_rect_bbox(o.path.bounding_box())
+                    .center()
+                    .x
+            })
+            .collect();
+        assert_eq!(xs, vec![40.0, 20.0, 0.0]);
+        let ops_op: Vec<f64> = ops.iter().map(|o| o.opacity).collect();
+        assert!((ops_op[0] - 0.4).abs() < 1e-9 && (ops_op[2] - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn repeater_powers_rotate_the_offset() {
+        // Rotation 90° par copie autour de l'origine : la copie 2 est à l'opposé.
+        let m = repeater_matrix(
+            Point::ZERO,
+            Vec2::new(10.0, 0.0),
+            Vec2::new(100.0, 100.0),
+            90.0,
+            2.0,
+        );
+        let p = m * Point::new(1.0, 0.0);
+        // M(p) = R90·p + (10, 0) ; M²(1,0) = R90(R90(1,0) + (10,0)) + (10,0) = (−1, 10) + (10, 0).
+        assert!((p - Point::new(9.0, 10.0)).hypot() < 1e-9, "{p:?}");
+        // Offset fractionnaire : la moitié de la transformation.
+        let h = repeater_matrix(
+            Point::ZERO,
+            Vec2::new(10.0, 0.0),
+            Vec2::new(400.0, 100.0),
+            0.0,
+            0.5,
+        );
+        assert!((h * Point::new(1.0, 0.0) - Point::new(7.0, 0.0)).hypot() < 1e-9);
+    }
 
     #[test]
     fn upper_paints_are_drawn_last() {

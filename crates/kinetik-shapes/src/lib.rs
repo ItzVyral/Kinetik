@@ -3,6 +3,7 @@
 pub mod evaluate;
 pub mod generators;
 pub mod geometry;
+pub mod modifiers;
 pub mod trim;
 
 pub use evaluate::{Brush, DrawOp, PaintStyle, evaluate_shape};

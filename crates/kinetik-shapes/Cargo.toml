@@ -9,6 +9,7 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
+i_overlay.workspace = true
 glam.workspace = true
 kinetik-anim.workspace = true
 kinetik-core.workspace = true
