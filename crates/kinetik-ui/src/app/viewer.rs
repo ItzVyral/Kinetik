@@ -428,7 +428,11 @@ fn toolbar(ui: &mut egui::Ui, s: &mut State) {
             let missing: String = r.missing_glyphs().iter().collect();
             ui.colored_label(Color32::LIGHT_RED, format!("Glyphes manquants : {missing}"));
         }
-        if let Some(e) = s.renderer.as_ref().and_then(|r| r.expression_errors().last()) {
+        if let Some(e) = s
+            .renderer
+            .as_ref()
+            .and_then(|r| r.expression_errors().last())
+        {
             ui.colored_label(Color32::LIGHT_RED, format!("Expression : {e}"))
                 .on_hover_text("La valeur des keyframes est utilisée à la place.");
         }

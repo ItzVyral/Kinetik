@@ -62,6 +62,8 @@ pub enum Action {
     Snapping,
     ImportAudio,
     ImportSvg,
+    PulseBass,
+    PulseBeat,
     DetectTempo,
     FitViewer,
 }
@@ -87,6 +89,8 @@ impl Action {
         Action::ImportAudio,
         Action::ImportSvg,
         Action::DetectTempo,
+        Action::PulseBass,
+        Action::PulseBeat,
         Action::Undo,
         Action::Redo,
         Action::Copy,
@@ -198,6 +202,8 @@ impl Action {
             Action::Snapping => "Magnétisme",
             Action::ImportAudio => "Importer une musique…",
             Action::ImportSvg => "Importer un SVG en calque de forme…",
+            Action::PulseBass => "Pulser sur les basses (expression d'échelle)",
+            Action::PulseBeat => "Pulser sur le temps (expression d'échelle)",
             Action::DetectTempo => "Détecter le tempo de la musique",
             Action::FitViewer => "Ajuster le viewer à la fenêtre",
         }
@@ -263,6 +269,8 @@ impl Action {
             Action::Snapping => ks(CTRL.plus(SHIFT), Key::Semicolon),
             Action::ImportAudio => ks(CTRL, Key::I),
             Action::ImportSvg => None,
+            Action::PulseBass => None,
+            Action::PulseBeat => None,
             Action::DetectTempo => None,
             Action::FitViewer => ks(SHIFT, Key::Slash),
         }

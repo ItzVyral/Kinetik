@@ -1369,6 +1369,22 @@ impl State {
                 });
                 self.doc.selection.layers = new_sel;
             }
+            Action::PulseBass | Action::PulseBeat => {
+                // Enveloppe des basses de la musique, ou pulsation exponentielle sur le temps.
+                let code = if a == Action::PulseBass {
+                    "k = 1 + 0.25*audio.amp(\"low\"); [value[0]*k, value[1]*k]"
+                } else {
+                    "k = 1 + 0.06*onBeat(); [value[0]*k, value[1]*k]"
+                };
+                self.doc.edit("Pulser", |c| {
+                    for &i in &sel {
+                        if let Some(l) = c.layers.get_mut(i) {
+                            l.expressions
+                                .insert("transform.scale".into(), code.to_owned());
+                        }
+                    }
+                });
+            }
             Action::Duplicate => {
                 if let Some(&i) = sel.first() {
                     self.doc.edit("Dupliquer", |c| edit::duplicate_layer(c, i));

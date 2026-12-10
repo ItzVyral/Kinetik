@@ -271,6 +271,69 @@ pub fn properties(ui: &mut egui::Ui, s: &mut State) {
         layer.in_time(tempo.as_ref()),
         layer.out_time(tempo.as_ref(), comp.duration)
     ));
+    expressions(ui, s, i, &layer);
+}
+
+/// Propriétés du transform qui acceptent une expression, et leur nom.
+const EXPRESSION_PATHS: [(&str, &str); 6] = [
+    ("transform.position", "Position"),
+    ("transform.scale", "Échelle"),
+    ("transform.rotation", "Rotation"),
+    ("transform.opacity", "Opacité"),
+    ("transform.anchor", "Point d'ancrage"),
+    ("transform.position_z", "Position Z"),
+];
+
+/// Éditeur d'expressions (JavaScript compatible AE) du calque `i`.
+fn expressions(ui: &mut egui::Ui, s: &mut State, i: usize, layer: &kinetik_core::Layer) {
+    ui.separator();
+    egui::CollapsingHeader::new(RichText::new("Expressions").strong())
+        .default_open(!layer.expressions.is_empty())
+        .show(ui, |ui| {
+            ui.label(
+                RichText::new(
+                    "JavaScript compatible AE : value, time, wiggle(), loopOut(), linear()… \
+                     et beat, onBeat(), audio.amp(\"low\"), stagger().",
+                )
+                .small()
+                .color(Color32::GRAY),
+            );
+            for (path, label) in EXPRESSION_PATHS {
+                let current = layer.expressions.get(path).cloned();
+                let mut on = current.is_some();
+                let mut code = current.clone().unwrap_or_default();
+                ui.horizontal(|ui| {
+                    if ui.checkbox(&mut on, label).changed() {
+                        let p = path.to_owned();
+                        s.doc.edit("Expression", |c| {
+                            if let Some(l) = c.layers.get_mut(i) {
+                                if on {
+                                    l.expressions.insert(p, "value".into());
+                                } else {
+                                    l.expressions.remove(&p);
+                                }
+                            }
+                        });
+                    }
+                });
+                if current.is_some() {
+                    let r = ui.add(
+                        egui::TextEdit::multiline(&mut code)
+                            .code_editor()
+                            .desired_rows(1)
+                            .desired_width(f32::INFINITY),
+                    );
+                    if r.changed() {
+                        let p = path.to_owned();
+                        s.doc.gesture("Modifier l'expression", |c| {
+                            if let Some(l) = c.layers.get_mut(i) {
+                                l.expressions.insert(p, code.clone());
+                            }
+                        });
+                    }
+                }
+            }
+        });
 }
 
 pub fn presets(ui: &mut egui::Ui, s: &mut State) {
