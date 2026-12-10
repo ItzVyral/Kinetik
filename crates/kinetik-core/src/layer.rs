@@ -1,7 +1,8 @@
 //! Calques (`docs/after-effects/01-concepts-fondamentaux.md` §1 et §4).
 
 use crate::TextLayer;
-use crate::{Color, Effect, Mask, ShapeLayer, Tempo, Transform, resolve_time};
+use crate::{Color, Effect, Mask, Property, ShapeLayer, Tempo, Transform, resolve_time};
+use glam::DVec3;
 use serde::{Deserialize, Serialize};
 
 /// Identifiant stable d'un calque dans sa composition (cible du parentage).
@@ -55,6 +56,9 @@ pub struct Switches {
     pub shy: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub motion_blur: bool,
+    /// Calque 3D (profondeur, orientation, rotations X/Y ; vu par la caméra de la comp).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub three_d: bool,
 }
 
 impl Default for Switches {
@@ -65,6 +69,7 @@ impl Default for Switches {
             locked: false,
             shy: false,
             motion_blur: false,
+            three_d: false,
         }
     }
 }
@@ -91,6 +96,27 @@ pub enum LayerKind {
     Adjustment,
     /// Audio (identifiant d'asset du projet).
     Audio(String),
+    /// Caméra (`05-3d-camera.md` §2) : son transform la place et l'oriente ; elle regarde vers
+    /// +Z de son repère. La caméra active d'une comp est la plus haute caméra visible.
+    Camera(CameraLayer),
+}
+
+/// Réglages d'une caméra.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CameraLayer {
+    /// Distance focale en pixels (champ de vision : `2·atan(hauteur / (2·zoom))`).
+    pub zoom: Property<f64>,
+    /// Point d'intérêt (caméra à deux nœuds) : la caméra est orientée vers lui, puis son
+    /// orientation et ses rotations s'ajoutent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub point_of_interest: Option<Property<DVec3>>,
+}
+
+impl CameraLayer {
+    /// Zoom de la caméra par défaut d'AE (préréglage 50 mm) : largeur de la comp × 1,39.
+    pub fn default_zoom(comp_width: u32) -> f64 {
+        f64::from(comp_width) * 1.3889
+    }
 }
 
 fn default_stretch() -> f64 {

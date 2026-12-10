@@ -1449,6 +1449,7 @@ pub(crate) fn layer_label(kind: &LayerKind) -> &'static str {
         LayerKind::Comp(_) => "Précomp",
         LayerKind::Adjustment => "Ajustement",
         LayerKind::Audio(_) => "Audio",
+        LayerKind::Camera(_) => "Caméra",
     }
 }
 
