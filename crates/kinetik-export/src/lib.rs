@@ -1,9 +1,11 @@
 //! Export : pipeline ffmpeg (images RGBA sur stdin), PNG, Lottie.
 
 pub mod ffmpeg;
+pub mod lottie;
 pub mod png_io;
 
 pub use ffmpeg::{AudioTrack, Codec, FfmpegEncoder, FfmpegError, H264Settings, VideoSettings};
+pub use lottie::{LottieExport, export_lottie};
 pub use png_io::{PngError, read_png, widen16, write_png, write_png16};
 
 /// Chemin de l'image `n` d'une séquence : la plus longue suite de `#` du nom est remplacée par
