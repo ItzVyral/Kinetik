@@ -1,11 +1,11 @@
 (
   version: 1,
   assets: {
-    "mire": (path: "media/mire.mkv"),
+    "mire": (path: "media/mire.mkv", size: (160, 90)),
   },
   comps: {
     "main": (
-      name: "Métrage : image exacte, décalage, transform, masque",
+      name: "Métrage : image exacte, décalage, transform, flou directionnel",
       size: (320, 240),
       fps: (30, 1),
       duration: 1.0,
@@ -22,6 +22,9 @@
             opacity: 85.0,
           ),
           start: -0.25,
+          effects: [
+            DirectionalBlur(direction: 90.0, length: 12.0),
+          ],
         ),
         (
           name: "mire",
