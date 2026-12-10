@@ -102,6 +102,11 @@ pub struct VideoSettings {
     pub height: u32,
     pub fps: FrameRate,
     pub codec: Codec,
+    /// Taille de sortie si elle diffère des images : mise à l'échelle (Lanczos) pour tenir dans
+    /// le cadre, centrée, bordée de `pad_color`.
+    pub output_size: Option<(u32, u32)>,
+    /// Couleur de bordure ffmpeg (`0xRRGGBB`, ou `black@0` : transparent).
+    pub pad_color: String,
     /// Qualité constante (0 = sans perte, 16 = défaut Kinetik).
     pub crf: u8,
     pub preset: String,
@@ -119,6 +124,8 @@ impl VideoSettings {
             height,
             fps,
             codec: Codec::H264,
+            output_size: None,
+            pad_color: "black".into(),
             crf: 16,
             preset: "medium".into(),
             audio: None,
@@ -179,11 +186,19 @@ impl VideoSettings {
             None => a.push(s("-an")),
         }
         let bt709 = "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709";
+        // Mise au format du cadre de sortie (avant la conversion de couleurs).
+        let fit = self.output_size.map_or_else(String::new, |(w, h)| {
+            format!(
+                "scale={w}:{h}:force_original_aspect_ratio=decrease:flags=lanczos,\
+                 pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color={},",
+                self.pad_color
+            )
+        });
         match self.codec {
             Codec::H264 => a.extend([
                 s("-vf"),
                 format!(
-                    "pad=ceil(iw/2)*2:ceil(ih/2)*2,scale=out_color_matrix=bt709:out_range=tv,\
+                    "{fit}pad=ceil(iw/2)*2:ceil(ih/2)*2,scale=out_color_matrix=bt709:out_range=tv,\
                      format=yuv420p,{bt709}:range=tv"
                 ),
                 s("-c:v"),
@@ -199,7 +214,7 @@ impl VideoSettings {
             ]),
             Codec::ProRes4444 => a.extend([
                 s("-vf"),
-                format!("scale=out_color_matrix=bt709,format=yuva444p10le,{bt709}"),
+                format!("{fit}scale=out_color_matrix=bt709,format=yuva444p10le,{bt709}"),
                 s("-c:v"),
                 s("prores_ks"),
                 s("-profile:v"),
@@ -211,7 +226,7 @@ impl VideoSettings {
             ]),
             Codec::Vp9Alpha => a.extend([
                 s("-vf"),
-                format!("scale=out_color_matrix=bt709,format=yuva420p,{bt709}"),
+                format!("{fit}scale=out_color_matrix=bt709,format=yuva420p,{bt709}"),
                 s("-c:v"),
                 s("libvpx-vp9"),
                 s("-b:v"),
@@ -225,9 +240,9 @@ impl VideoSettings {
             ]),
             Codec::Gif => a.extend([
                 s("-filter_complex"),
-                s(
-                    "[0:v]split[a][b];[a]palettegen=reserve_transparent=1:stats_mode=diff[p];\
-                   [b][p]paletteuse=dither=sierra2_4a:alpha_threshold=128",
+                format!(
+                    "[0:v]{fit}split[a][b];[a]palettegen=reserve_transparent=1:stats_mode=diff[p];\
+                     [b][p]paletteuse=dither=sierra2_4a:alpha_threshold=128"
                 ),
                 s("-loop"),
                 s("0"),

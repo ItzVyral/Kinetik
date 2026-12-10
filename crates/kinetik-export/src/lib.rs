@@ -1,10 +1,15 @@
 //! Export : pipeline ffmpeg (images RGBA sur stdin), PNG, Lottie.
 
 pub mod ffmpeg;
+pub mod job;
 pub mod lottie;
 pub mod png_io;
 
 pub use ffmpeg::{AudioTrack, Codec, FfmpegEncoder, FfmpegError, H264Settings, VideoSettings};
+pub use job::{
+    OutputOptions, OutputSize, PRESETS, Preset, RenderSummary, audio_track, find_preset,
+    render_comp,
+};
 pub use lottie::{LottieExport, export_lottie};
 pub use png_io::{PngError, read_png, widen16, write_png, write_png16};
 
