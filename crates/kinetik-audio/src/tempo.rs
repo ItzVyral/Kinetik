@@ -118,14 +118,23 @@ fn grid_score(flux: &[f32], bpm: f64, phase: f64, end: f64) -> f64 {
     s
 }
 
-/// Tempo fin et phase (étape 4) : recherche conjointe BPM (pas de 0,01 autour du tempo grossier)
-/// × phase (pas de 5 ms) sur **toute** la piste, puis phase affinée à 0,25 ms. Renvoie
-/// `(bpm, premier temps)`.
+/// Demi-largeur (BPM) de la recherche fine autour du tempo grossier. L'autocorrélation est
+/// échantillonnée au pas d'analyse : une erreur d'un pas sur la période vaut `bpm² · HOP / 60`,
+/// soit 1,7 BPM à 144 (« her », JVKE : grossier 142,5 pour 143,97). On couvre 1,5 pas, au moins
+/// ±0,75 BPM.
+fn refine_span(coarse: f64) -> f64 {
+    (1.5 * coarse * coarse * HOP / 60.0).max(0.75)
+}
+
+/// Tempo fin et phase (étape 4) : recherche conjointe BPM (pas de 0,01, sur ± [`refine_span`]
+/// autour du tempo grossier) × phase (pas de 5 ms) sur **toute** la piste, puis phase affinée à
+/// 0,25 ms. Renvoie `(bpm, premier temps)`.
 pub fn refine_grid(flux: &[f32], coarse: f64) -> (f64, f64) {
     let f = smooth(flux);
     let end = f.len() as f64 * HOP;
+    let steps = (refine_span(coarse) / 0.01).ceil() as i32;
     let mut best = (coarse, 0.0, f64::MIN);
-    for step in -75..=75 {
+    for step in -steps..=steps {
         let bpm = coarse + f64::from(step) * 0.01;
         let period = 60.0 / bpm;
         let phases = (period / HOP).ceil() as usize;
@@ -542,6 +551,18 @@ mod tests {
         assert_eq!(a.grid.bar_beat(0.37 + 60.0 / 117.0 + 0.01).1, 1);
         assert!(a.median_abs_offset() < 0.003);
         assert!(!a.checks.is_empty());
+    }
+
+    #[test]
+    fn refine_covers_coarse_lag_error() {
+        // « her » (JVKE) : tempo grossier 142,5 pour 143,97 réels. Un pas d'autocorrélation
+        // (5 ms) vaut 1,7 BPM à 144, et la recherche fine à ±0,75 BPM s'arrêtait à 143,25.
+        assert!(refine_span(144.0) > 144.0 * 144.0 * HOP / 60.0);
+        let rate = 22_050;
+        let bands = BandAnalysis::new(&click_track(143.97, 0.2, 60.0, rate), rate);
+        let (bpm, first) = refine_grid(&bands.flux, 142.5);
+        assert!((bpm - 143.97).abs() < 0.015, "fin {bpm}");
+        assert!((first - 0.2).abs() < 0.003, "phase {first}");
     }
 
     #[test]
