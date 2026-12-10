@@ -190,6 +190,18 @@ Docs : `docs/engine/audio-sync.md`
 - [ ] Export de la carte rythmique vers d'autres logiciels.
 **Acceptation :** à partir d'une musique et de 30 clips, un montage calé sur les frappes en moins d'une minute, retouchable ensuite.
 
+## Phase 19 — Texte, formes, 3D et particules
+- [ ] ⭐ Système de particules : étincelles, pétales, cœurs, éclats ; émission depuis du texte ou une forme ; champs de force ; réaction à la musique.
+- [ ] Texte sur chemin, texte → formes (v0.3 de la matrice).
+- [ ] Styles mélangés par mot dans un calque, contours multiples, ombre longue, dégradés animés.
+- [ ] Variable fonts (axes animables), emojis et polices couleur (COLR/CBDT), ruby (furigana).
+- [ ] Sous-titres façon TikTok avec mise en relief du mot chanté ; rechercher-remplacer dans tous les textes.
+- [ ] Pinceau vectoriel, crayon, gomme ; booléens éditables ; morphing de formes ; traits « dessinés à la main ».
+- [ ] Import Figma et Illustrator (AI/PDF).
+- [ ] 3D : lumières et ombres, profondeur de champ, extrusion de texte et formes, modèles glTF, caméra issue d'un tracking.
+- [ ] Simulations simples : ressorts, rebonds, physique 2D, fumée stylisée.
+**Acceptation :** des pétales qui éclatent sur chaque kick du drop, derrière Marin détourée.
+
 ---
 
 ## Journal des décisions
