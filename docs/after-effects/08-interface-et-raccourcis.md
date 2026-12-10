@@ -51,6 +51,7 @@ Animation, Apprendre (guide pour débuter), Minimal. Panneaux Aperçu et Info d'
 | * (pavé num.) | Marqueur |
 | Ctrl+K | Réglages de comp |
 | Ctrl+M | Ajouter à la file de rendu |
+| Ctrl+I | Importer un fichier (vidéo, image, musique, SVG, projet) ; glisser-déposer aussi |
 | Ctrl+Alt+0 | File d'attente de rendu |
 | Entrée | Renommer le calque sélectionné |
 | Ctrl+A / Ctrl+Maj+A | Tout sélectionner / tout désélectionner |
