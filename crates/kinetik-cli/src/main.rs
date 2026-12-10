@@ -71,6 +71,25 @@ enum Cmd {
         #[arg(long, default_value = "full")]
         resolution: String,
     },
+    /// Détoure le personnage d'une vidéo (modèle local ISNet anime) : masque en vidéo FFV1
+    /// (`.mkv`) utilisable en cache de luminance, ou une image (`--frame`, `.png`).
+    Segment {
+        video: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+        /// Début dans la vidéo (s).
+        #[arg(long, default_value_t = 0.0)]
+        start: f64,
+        /// Durée (s) ; par défaut jusqu'à la fin.
+        #[arg(long)]
+        duration: Option<f64>,
+        /// Une seule image, à cet instant (s) : masque et aperçu détouré en PNG.
+        #[arg(long, value_name = "SECONDES")]
+        frame: Option<f64>,
+        /// Fils de calcul (par défaut : un par cœur, selon la mémoire libre).
+        #[arg(long)]
+        threads: Option<usize>,
+    },
     /// Liste les formats prédéfinis d'export.
     Presets,
     /// Affiche les compositions d'un projet.
@@ -472,6 +491,82 @@ fn sync_report(
     Ok(())
 }
 
+fn segment(
+    video: &Path,
+    output: &Path,
+    start: f64,
+    duration: Option<f64>,
+    frame: Option<f64>,
+    threads: Option<usize>,
+) -> Result<()> {
+    let model = kinetik_vision::model_path().ok_or_else(|| {
+        format!(
+            "modèle absent : placer {} dans {} ({})",
+            kinetik_vision::MODEL_FILE,
+            kinetik_vision::model_dir().display(),
+            kinetik_vision::MODEL_URL
+        )
+    })?;
+    let clock = Instant::now();
+    if let Some(t) = frame {
+        let seg = kinetik_vision::Segmenter::load(&model)?;
+        // Une image : décodée par ffmpeg, masque et aperçu (personnage sur fond transparent).
+        let info = kinetik_vision::video::probe(video)?;
+        let (w, h) = (info.width, info.height);
+        let out = std::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-ss", &format!("{t:.6}"), "-i"])
+            .arg(video)
+            .args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "-"])
+            .output()
+            .map_err(|e| format!("ffmpeg : {e}"))?;
+        if out.stdout.len() < w * h * 4 {
+            return Err(format!("{} : pas d'image à {t} s", video.display()));
+        }
+        let rgba = &out.stdout[..w * h * 4];
+        let t0 = Instant::now();
+        let mask = seg.mask(rgba, w, h)?;
+        let mut img = kinetik_render::Image::new(w as u32, h as u32);
+        for (i, (p, m)) in rgba.chunks_exact(4).zip(&mask).enumerate() {
+            img.pixels[i * 4..i * 4 + 3].copy_from_slice(&p[..3]);
+            img.pixels[i * 4 + 3] = *m;
+        }
+        write_png(output, &img).map_err(|e| e.to_string())?;
+        eprintln!(
+            "{} : détouré en {:.1} s ({w}×{h})",
+            output.display(),
+            t0.elapsed().as_secs_f64()
+        );
+        return Ok(());
+    }
+    let info = kinetik_vision::video::probe(video)?;
+    let duration = duration
+        .or(info.duration.map(|d| d - start))
+        .unwrap_or(0.0)
+        .max(0.0);
+    let threads = threads.unwrap_or_else(kinetik_vision::video::default_threads);
+    eprintln!("détourage sur {threads} fil(s)");
+    let summary = kinetik_vision::video::segment_clip(
+        &model,
+        threads,
+        video,
+        start,
+        duration,
+        output,
+        &mut |n, total| {
+            eprint!("\rimage {n}/{total}");
+            true
+        },
+    )?;
+    eprintln!(
+        "\r{} : {} images ({} calculées, les autres tenues) en {:.1} s",
+        output.display(),
+        summary.frames,
+        summary.inferred,
+        clock.elapsed().as_secs_f64()
+    );
+    Ok(())
+}
+
 fn analyze(path: &Path, beats: bool) -> Result<()> {
     let start = Instant::now();
     let clip = kinetik_audio::decode_file(path).map_err(|e| e.to_string())?;
@@ -708,6 +803,14 @@ fn main() -> ExitCode {
             },
         ),
         Cmd::Info { project } => info(project),
+        Cmd::Segment {
+            video,
+            output,
+            start,
+            duration,
+            frame,
+            threads,
+        } => segment(video, output, *start, *duration, *frame, *threads),
         Cmd::Presets => {
             presets();
             Ok(())
