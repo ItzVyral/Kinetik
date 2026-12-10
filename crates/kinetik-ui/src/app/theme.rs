@@ -1,9 +1,10 @@
-//! Thème sombre (défaut d'AE), accent orange Kinetik.
+//! Thème sombre d'After Effects (gris neutres, accent bleu) ; l'orange Kinetik reste la couleur
+//! de la marque et des nouveaux calques.
 
 use eframe::egui::{self, Color32, CornerRadius, Stroke, Visuals};
 
-/// Accent de l'interface (orange du guide de style).
-pub const ACCENT: Color32 = Color32::from_rgb(0xFF, 0x73, 0x00);
+/// Accent de l'interface (bleu d'AE : chronomètres actifs, poignées, sélection).
+pub const ACCENT: Color32 = Color32::from_rgb(0x2D, 0x8C, 0xEB);
 /// Keyframe sélectionnée.
 pub const KEY_SELECTED: Color32 = Color32::from_rgb(0x5A, 0xB4, 0xFF);
 /// Tête de lecture.
@@ -47,16 +48,33 @@ fn fonts(ctx: &egui::Context) {
 pub fn apply(ctx: &egui::Context) {
     fonts(ctx);
     let mut v = Visuals::dark();
-    let bg = Color32::from_rgb(0x1E, 0x1E, 0x21);
+    // Gris d'AE : fond des panneaux #232323, cadres plus sombres, champs presque noirs.
+    let bg = Color32::from_rgb(0x23, 0x23, 0x23);
     v.panel_fill = bg;
-    v.window_fill = Color32::from_rgb(0x26, 0x26, 0x2A);
-    v.extreme_bg_color = Color32::from_rgb(0x15, 0x15, 0x17);
-    v.faint_bg_color = Color32::from_rgb(0x23, 0x23, 0x27);
-    v.selection.bg_fill = Color32::from_rgb(0x3A, 0x5F, 0x9A);
+    v.window_fill = Color32::from_rgb(0x2B, 0x2B, 0x2B);
+    v.extreme_bg_color = Color32::from_rgb(0x16, 0x16, 0x16);
+    v.faint_bg_color = Color32::from_rgb(0x28, 0x28, 0x28);
+    v.selection.bg_fill = Color32::from_rgb(0x2D, 0x6C, 0xC0);
     v.selection.stroke = Stroke::new(1.0, Color32::WHITE);
     v.hyperlink_color = ACCENT;
-    v.window_corner_radius = CornerRadius::same(6);
-    v.widgets.active.bg_fill = ACCENT.gamma_multiply(0.8);
+    v.window_corner_radius = CornerRadius::same(4);
+    v.override_text_color = Some(Color32::from_gray(0xD0));
+    v.widgets.noninteractive.bg_fill = bg;
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, Color32::from_rgb(0x1A, 0x1A, 0x1A));
+    v.widgets.inactive.bg_fill = Color32::from_rgb(0x33, 0x33, 0x33);
+    v.widgets.inactive.weak_bg_fill = Color32::from_rgb(0x2E, 0x2E, 0x2E);
+    v.widgets.hovered.bg_fill = Color32::from_rgb(0x3F, 0x3F, 0x3F);
+    v.widgets.hovered.weak_bg_fill = Color32::from_rgb(0x3A, 0x3A, 0x3A);
+    v.widgets.active.bg_fill = ACCENT.gamma_multiply(0.85);
+    v.widgets.active.weak_bg_fill = ACCENT.gamma_multiply(0.7);
+    for w in [
+        &mut v.widgets.inactive,
+        &mut v.widgets.hovered,
+        &mut v.widgets.active,
+        &mut v.widgets.open,
+    ] {
+        w.corner_radius = CornerRadius::same(3);
+    }
     ctx.set_theme(egui::Theme::Dark);
     ctx.set_visuals_of(egui::Theme::Dark, v);
     ctx.all_styles_mut(|s| {
