@@ -328,9 +328,24 @@ impl Gen<'_> {
             let mut i = 0;
             while b <= beats + 1e-9 {
                 let dir = if (k + i) % 2 == 0 { 1.0 } else { -1.0 };
-                let p = center + v(-40.0 * i as f64, 18.0 * dir);
+                // En portrait, l'image est étroite : la dérive horizontale est réduite et
+                // revient en arrière une mesure sur deux.
+                let p = if self.h > self.w * 1.2 {
+                    center
+                        + v(
+                            if i % 2 == 0 { -12.0 } else { 12.0 },
+                            18.0 * dir - 10.0 * i as f64,
+                        )
+                } else {
+                    center + v(-40.0 * i as f64, 18.0 * dir)
+                };
+                let drift = if self.h > self.w * 1.2 {
+                    v(0.0, -18.0)
+                } else {
+                    v(-30.0, 0.0)
+                };
                 pos.push((b, p, EasingFn::Snap));
-                pos.push((b + bar - 0.5, p + v(-30.0, 0.0), EasingFn::Linear));
+                pos.push((b + bar - 0.5, p + drift, EasingFn::Linear));
                 rot.push((b, 0.8 * dir, EasingFn::Snap));
                 b += bar;
                 i += 1;
@@ -382,11 +397,19 @@ impl Gen<'_> {
         let s = self.req.style.clone();
         let (w, h) = (self.w, self.h);
         let [a0, a1, a2] = s.accents;
+        // Portrait (9:16) : héros sur toute la largeur, soutiens empilés une ligne chacun,
+        // décors en bas de l'image (le haut reçoit les mots).
+        let portrait = h > w * 1.2;
+        let squares = if portrait {
+            v(w * 0.56, h * 0.76)
+        } else {
+            v(w * 0.12, h * 0.18)
+        };
         // Carrés superposés (jaune / encre / bleu) qui pivotent en apparaissant.
         for (i, (dx, color)) in [(0.0, a2), (90.0, s.ink), (180.0, a1)].iter().enumerate() {
             let mut sq = shape(
                 "carré",
-                v(w * 0.12 + dx, h * 0.18 + dx),
+                squares + v(*dx, *dx),
                 vec![
                     ShapeItem::rect(v(220.0, 220.0), DVec2::ZERO, 0.0),
                     ShapeItem::fill(col(color)),
@@ -403,8 +426,12 @@ impl Gen<'_> {
         // Mots : héros géant au centre, soutiens au-dessus et au-dessous.
         let hero_font = self.font(s.hero);
         let support_font = self.font(s.support);
-        let hw = self.fit(&ws[hero], hero_font, s.hero.weight, 240.0, w * 0.72);
-        let hero_y = h * 0.58;
+        let hw = if portrait {
+            self.fit(&ws[hero], hero_font, s.hero.weight, 330.0, w * 0.86)
+        } else {
+            self.fit(&ws[hero], hero_font, s.hero.weight, 240.0, w * 0.72)
+        };
+        let hero_y = if portrait { h * 0.52 } else { h * 0.58 };
         let hero_x = (w - hw.width) / 2.0;
         // Barre d'accent sous le héros, zigzag qui se dessine à sa droite.
         let mut bar = shape(
@@ -469,8 +496,33 @@ impl Gen<'_> {
                 continue;
             }
             let size = if j % 2 == 0 { 120.0 } else { 92.0 };
-            let ww = self.fit(t, support_font, s.support.weight, size, w * 0.4);
+            let ww = if portrait {
+                self.fit(t, support_font, s.support.weight, size * 1.35, w * 0.8)
+            } else {
+                self.fit(t, support_font, s.support.weight, size, w * 0.4)
+            };
             rows[usize::from(j > hero)].push((j, ww));
+        }
+        if portrait {
+            // Au-dessus du héros, de bas en haut ; au-dessous, de haut en bas ; légèrement
+            // décalés à gauche et à droite (collage).
+            let mut y = hero_y - hw.size * 0.95;
+            for (n, (j, ww)) in rows[0].iter().rev().enumerate() {
+                let x = (w - ww.width) / 2.0 + if n % 2 == 0 { -40.0 } else { 40.0 };
+                let color = if j % 3 == 1 { col(a0) } else { col(s.ink) };
+                let src = s.support_presets[j % 2];
+                c.push(self.text(ww, v(x.max(50.0), y), color, src, at(*j), false, false));
+                y -= ww.size * 1.15;
+            }
+            let mut y = hero_y + 70.0 + rows[1].first().map_or(0.0, |(_, ww)| ww.size);
+            for (n, (j, ww)) in rows[1].iter().enumerate() {
+                let x = (w - ww.width) / 2.0 + if n % 2 == 0 { 40.0 } else { -40.0 };
+                let color = if j % 3 == 1 { col(a0) } else { col(s.ink) };
+                let src = s.support_presets[j % 2];
+                c.push(self.text(ww, v(x.max(50.0), y), color, src, at(*j), false, false));
+                y += ww.size * 1.15;
+            }
+            rows = [Vec::new(), Vec::new()];
         }
         for (r, row) in rows.iter().enumerate() {
             let total: f64 = row.iter().map(|(_, ww)| ww.width + 40.0).sum::<f64>() - 40.0;
@@ -503,7 +555,12 @@ impl Gen<'_> {
             });
         }
         grid_items.push(stroke(col(s.muted), 1.0));
-        let mut grid = shape("grille", v(w * 0.76, h * 0.62), grid_items);
+        let grid_at = if portrait {
+            v(w * 0.08, h * 0.78)
+        } else {
+            v(w * 0.76, h * 0.62)
+        };
+        let mut grid = shape("grille", grid_at, grid_items);
         grid.transform.opacity = kf(&[
             (0.75, 0.0, EasingFn::Linear),
             (1.5, 35.0, EasingFn::OutCubic),
@@ -511,7 +568,11 @@ impl Gen<'_> {
         c.push(grid);
         let mut ghost = shape(
             "billet fantôme",
-            v(w * 0.72, h * 0.3),
+            if portrait {
+                v(w * 0.3, h * 0.9)
+            } else {
+                v(w * 0.72, h * 0.3)
+            },
             vec![
                 ShapeItem::rect(v(420.0, 200.0), DVec2::ZERO, 18.0),
                 stroke(col(s.muted), 2.0),
@@ -764,7 +825,9 @@ impl Gen<'_> {
             .or_else(|| self.req.lyrics.first().cloned())
             .unwrap_or_else(|| "Kinetik".into());
         let font = self.font(s.support);
-        let mut ww = self.fit(&title, font, s.support.weight, 84.0, self.w * 0.8);
+        // En portrait, le titre est plus grand : l'image est vue sur un téléphone.
+        let size = if self.h > self.w * 1.2 { 124.0 } else { 84.0 };
+        let mut ww = self.fit(&title, font, s.support.weight, size, self.w * 0.8);
         ww.width = 0.0;
         let mut l = self.text(
             &ww,
