@@ -7,7 +7,8 @@ use crate::{
     AudioTrack, Codec, FfmpegEncoder, VideoSettings, sequence_path, write_png, write_png16,
 };
 use kinetik_core::{Composition, Project};
-use kinetik_render::Renderer;
+use kinetik_render::parallel::render_sequence;
+use kinetik_render::{Renderer, Resolution, scaled_size};
 use std::path::{Path, PathBuf};
 
 /// Message d'un rendu interrompu par l'appelant.
@@ -148,6 +149,10 @@ pub struct OutputOptions {
     /// Profondeur des séquences PNG (8 ou 16).
     pub depth: u8,
     pub size: OutputSize,
+    /// Résolution de rendu (AE : réglages de rendu) : l'image est réduite d'autant.
+    pub resolution: Resolution,
+    /// Fils de rendu (`None` : un par cœur, cf. [`kinetik_render::parallel::default_threads`]).
+    pub threads: Option<usize>,
     /// Base des chemins d'assets relatifs.
     pub project_dir: PathBuf,
 }
@@ -160,6 +165,8 @@ impl OutputOptions {
             alpha: false,
             depth: 8,
             size: OutputSize::Comp,
+            resolution: Resolution::Full,
+            threads: None,
             project_dir: project_dir.into(),
         }
     }
@@ -257,6 +264,10 @@ pub fn render_comp(
     }
     let count = comp.frame_count().max(0);
     let total = count.unsigned_abs();
+    let times: Vec<f64> = (0..count).map(|n| comp.fps.frame_to_time(n)).collect();
+    let threads = opts
+        .threads
+        .unwrap_or_else(kinetik_render::parallel::default_threads);
     if ext == "png" {
         if sequence_path(output, 0).is_none() {
             return Err(format!(
@@ -270,24 +281,32 @@ pub fn render_comp(
         if opts.size != OutputSize::Comp {
             return Err("les séquences PNG sont rendues à la taille de la composition".into());
         }
-        for n in 0..count {
-            let img = renderer
-                .render(project, comp_id, comp.fps.frame_to_time(n))
+        let scale = opts.resolution.scale();
+        let done = render_sequence(
+            renderer,
+            project,
+            comp_id,
+            &times,
+            scale,
+            threads,
+            &mut |n, img| {
+                let n = n as u64;
+                let path = sequence_path(output, n).unwrap_or_else(|| output.into());
+                if opts.depth == 16 {
+                    write_png16(&path, &img)
+                } else {
+                    write_png(&path, &img)
+                }
                 .map_err(|e| e.to_string())?;
-            let path = sequence_path(output, n.unsigned_abs()).unwrap_or_else(|| output.into());
-            if opts.depth == 16 {
-                write_png16(&path, &img)
-            } else {
-                write_png(&path, &img)
-            }
-            .map_err(|e| e.to_string())?;
-            if !progress(n.unsigned_abs() + 1, total) {
-                return Err(STOPPED.into());
-            }
+                Ok(progress(n + 1, total))
+            },
+        )?;
+        if !done {
+            return Err(STOPPED.into());
         }
         return Ok(RenderSummary {
             frames: total,
-            size: comp.size,
+            size: scaled_size(comp.size, scale),
             warnings: Vec::new(),
         });
     }
@@ -297,12 +316,26 @@ pub fn render_comp(
              (attendu .mp4, .mov, .webm, .gif, .png ou .json)"
         ));
     };
-    let (w, h) = comp.size;
+    // Taille de sortie : le rendu est fait directement à l'échelle (vectoriel, net), réduit
+    // encore par la résolution ; ffmpeg ne fait que centrer (et agrandir en résolution réduite).
+    let resized = opts.size != OutputSize::Comp;
+    let fit = if resized {
+        let (ow, oh) = opts.size.resolve(comp.size);
+        (f64::from(ow) / f64::from(comp.size.0)).min(f64::from(oh) / f64::from(comp.size.1))
+    } else {
+        1.0
+    };
+    let scale = fit * opts.resolution.scale();
+    let (w, h) = scaled_size(comp.size, scale);
     let mut settings = VideoSettings::new(w, h, comp.fps);
     settings.codec = codec;
     settings.crf = opts.crf;
-    let out_size = opts.size.resolve(comp.size);
-    if out_size != comp.size {
+    let out_size = if resized {
+        opts.size.resolve(comp.size)
+    } else {
+        (w, h)
+    };
+    if out_size != (w, h) {
         settings.output_size = Some(out_size);
         let bg = comp.bg.to_srgb8();
         settings.pad_color = if opts.alpha || bg[3] == 0 {
@@ -315,15 +348,27 @@ pub fn render_comp(
         settings.audio = audio_track(project, comp, &opts.project_dir)?;
     }
     let mut enc = FfmpegEncoder::spawn(output, settings).map_err(|e| e.to_string())?;
-    for n in 0..count {
-        // Temps exact de l'image n (pas d'accumulation d'erreurs).
-        let img = renderer
-            .render(project, comp_id, comp.fps.frame_to_time(n))
-            .map_err(|e| e.to_string())?;
-        enc.write_frame(&img).map_err(|e| e.to_string())?;
-        if !progress(n.unsigned_abs() + 1, total) {
+    let done = render_sequence(
+        renderer,
+        project,
+        comp_id,
+        &times,
+        scale,
+        threads,
+        &mut |n, img| {
+            enc.write_frame(&img).map_err(|e| e.to_string())?;
+            Ok(progress(n as u64 + 1, total))
+        },
+    );
+    match done {
+        Ok(true) => {}
+        Ok(false) => {
             let _ = enc.finish(); // ferme le flux : ffmpeg termine le fichier partiel
             return Err(STOPPED.into());
+        }
+        Err(e) => {
+            let _ = enc.finish();
+            return Err(e);
         }
     }
     let frames = enc.finish().map_err(|e| e.to_string())?;

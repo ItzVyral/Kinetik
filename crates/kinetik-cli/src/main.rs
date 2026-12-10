@@ -12,7 +12,7 @@
 use clap::{Parser, Subcommand};
 use kinetik_core::{Composition, Project};
 use kinetik_export::{OutputOptions, Preset, write_png};
-use kinetik_render::Renderer;
+use kinetik_render::{Renderer, Resolution};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
@@ -66,6 +66,10 @@ enum Cmd {
         /// Format prédéfini (taille, codec, transparence) : voir `kinetik-cli presets`.
         #[arg(long)]
         preset: Option<String>,
+        /// Résolution de rendu (AE) : full, half, third ou quarter. L'image est plus petite
+        /// d'autant (brouillon rapide).
+        #[arg(long, default_value = "full")]
+        resolution: String,
     },
     /// Liste les formats prédéfinis d'export.
     Presets,
@@ -186,6 +190,7 @@ struct RenderOptions<'a> {
     alpha: bool,
     depth: u8,
     preset: Option<&'static Preset>,
+    resolution: Resolution,
     /// Dossier du projet : base des chemins d'assets relatifs.
     project_dir: &'a Path,
 }
@@ -240,7 +245,9 @@ fn render_output(
             project
         };
         let t = opts.frame.unwrap_or(0.0);
-        let img = renderer.render(project, id, t).map_err(|e| e.to_string())?;
+        let img = renderer
+            .render_scaled(project, id, t, opts.resolution.scale())
+            .map_err(|e| e.to_string())?;
         write_png(output, &img).map_err(|e| e.to_string())?;
         eprintln!(
             "{} : « {id} » à t = {t} s ({}×{})",
@@ -266,6 +273,7 @@ fn render_output(
         None => OutputOptions::new(opts.project_dir),
     };
     out.crf = opts.crf;
+    out.resolution = opts.resolution;
     out.audio = opts.audio;
     out.alpha |= opts.alpha;
     if opts.depth != 8 {
@@ -638,6 +646,7 @@ fn main() -> ExitCode {
             alpha,
             depth,
             preset,
+            resolution,
         } => render(
             project,
             output,
@@ -661,6 +670,16 @@ fn main() -> ExitCode {
                         }
                     },
                     None => None,
+                },
+                resolution: match Resolution::parse(resolution) {
+                    Some(r) => r,
+                    None => {
+                        eprintln!(
+                            "erreur : résolution inconnue « {resolution} » \
+                             (full, half, third ou quarter)"
+                        );
+                        return ExitCode::FAILURE;
+                    }
                 },
                 project_dir: project.parent().unwrap_or(Path::new(".")),
             },
