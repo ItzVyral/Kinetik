@@ -9,6 +9,7 @@ pub mod export;
 mod frames;
 mod graph;
 mod learn;
+mod library;
 mod ops;
 mod panels;
 mod segment;
@@ -43,6 +44,7 @@ pub enum Tab {
     Preview,
     Info,
     Learn,
+    Library,
 }
 
 impl Tab {
@@ -57,6 +59,7 @@ impl Tab {
             Tab::Preview => "Aperçu",
             Tab::Info => "Info",
             Tab::Learn => "Apprendre",
+            Tab::Library => "Bibliothèque",
         }
     }
 }
@@ -122,6 +125,8 @@ pub struct State {
     pub rename: Option<(usize, String)>,
     /// Vignettes et formes d'onde des clips.
     pub thumbs: thumbs::Thumbs,
+    /// Bibliothèque de clips.
+    pub library: library::LibraryState,
     /// Détourage (ou téléchargement du modèle) en cours.
     pub segment: Option<segment::Job>,
     /// Fenêtre « modèle de détourage absent ».
@@ -229,6 +234,7 @@ impl State {
             segment: None,
             segment_prompt: false,
             thumbs: thumbs::Thumbs::default(),
+            library: library::LibraryState::default(),
             status: None,
             queue: export::RenderQueue::default(),
             autosave: Autosave::new(Autosave::default_dir()),
@@ -670,7 +676,7 @@ fn layout_path() -> Option<PathBuf> {
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
     // Nom changé avec les espaces de travail façon AE : l'ancienne disposition est ignorée.
-    Some(base.join("kinetik").join("disposition.ron"))
+    Some(base.join("kinetik").join("disposition-2.ron"))
 }
 
 /// Disposition par défaut (espace de travail « Par défaut » d'AE).
@@ -753,6 +759,7 @@ impl TabViewer for Panels<'_> {
             Tab::Preview => workspace::preview(ui, self.state),
             Tab::Info => workspace::info(ui, self.state),
             Tab::Learn => learn::panel(ui, self.state),
+            Tab::Library => library::panel(ui, self.state),
         }
     }
 
@@ -1045,6 +1052,7 @@ fn menus(ui: &mut egui::Ui, s: &mut State, dock: &mut DockState<Tab>) {
                 Tab::Preview,
                 Tab::Info,
                 Tab::Learn,
+                Tab::Library,
             ] {
                 if dock.find_tab(&tab).is_none()
                     && ui.button(format!("Afficher {}", tab.title())).clicked()
@@ -1276,6 +1284,21 @@ impl State {
                 }
             }
         });
+        // Pointeur sur la bibliothèque : I et O posent les points du clip affiché (AE : moniteur
+        // source de Premiere).
+        if self.library.hovered && self.library.selected.is_some() {
+            fired.retain(|a| match a {
+                Action::LayerIn => {
+                    library::set_mark(self, false);
+                    false
+                }
+                Action::LayerOut => {
+                    library::set_mark(self, true);
+                    false
+                }
+                _ => true,
+            });
+        }
         for a in fired {
             // Doubles frappes : UU (propriétés modifiées), LL (forme d'onde).
             let key = match a {
@@ -1664,13 +1687,14 @@ impl State {
                         .map(Path::to_owned);
                     let t = self.frame_time(self.time);
                     let name = p.file_name().map(|n| n.to_string_lossy().into_owned());
-                    let mut done = false;
+                    let mut done = None;
                     self.doc.edit_project("Importer un métrage", |proj| {
-                        done = edit::import_footage(proj, &comp_id, p, dir.as_deref(), media, t)
-                            .is_some();
+                        done = edit::import_footage(proj, &comp_id, p, dir.as_deref(), media, t);
                     });
-                    if done {
+                    if let Some(id) = done {
                         self.doc.selection.only_layer(0);
+                        self.library.selected = Some(id);
+                        self.library.scrub = 0.0;
                         self.set_status(format!(
                             "Importé : {} ({}×{})",
                             name.unwrap_or_default(),

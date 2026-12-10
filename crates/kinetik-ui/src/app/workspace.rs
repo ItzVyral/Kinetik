@@ -47,7 +47,8 @@ impl Workspace {
         match self {
             Workspace::Default => {
                 let [top, _] = surface.split_below(NodeIndex::root(), 0.60, vec![Tab::Timeline]);
-                let [viewer, _] = surface.split_left(top, 0.17, vec![Tab::Project, Tab::Info]);
+                let [viewer, left] = surface.split_left(top, 0.19, vec![Tab::Project, Tab::Info]);
+                surface.split_below(left, 0.42, vec![Tab::Library]);
                 let [_, right] = surface.split_right(viewer, 0.74, vec![Tab::Preview]);
                 surface.split_below(
                     right,

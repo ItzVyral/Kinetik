@@ -364,6 +364,14 @@ fn image_area(ui: &mut egui::Ui, s: &mut State, resp: &egui::Response, painter: 
         }
     }
 
+    // Clip déposé depuis la bibliothèque sur le viewer : ajouté au temps courant.
+    if resp.hovered()
+        && ui.input(|i| i.pointer.any_released())
+        && let Some(clip) = egui::DragAndDrop::take_payload::<super::library::DraggedClip>(ui.ctx())
+    {
+        let t = s.time;
+        super::library::place(s, &clip.0, t);
+    }
     // Clic droit : menu du calque sous le curseur, sinon de la composition.
     if resp.secondary_clicked()
         && let Some(p) = resp.interact_pointer_pos()

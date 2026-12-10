@@ -14,8 +14,17 @@ pub const THUMB_H: u32 = 36;
 /// Vignettes au plus par média.
 const MAX_THUMBS: f64 = 120.0;
 
+/// Largeur des images d'aperçu (bibliothèque, moniteur source).
+pub const FRAME_W: u32 = 480;
+/// Images d'aperçu gardées au plus.
+const MAX_FRAMES: usize = 96;
+
 /// Résultat d'une extraction.
 enum Message {
+    Frame {
+        key: (PathBuf, i64),
+        image: Option<egui::ColorImage>,
+    },
     Thumbs {
         path: PathBuf,
         step: f64,
@@ -63,6 +72,10 @@ impl Strip {
 
 /// Service de vignettes.
 pub struct Thumbs {
+    /// Images d'aperçu par (média, dixième de seconde), avec leur dernier usage.
+    frames: HashMap<(PathBuf, i64), (Option<egui::TextureHandle>, u64)>,
+    frame_tick: u64,
+    pending_frames: usize,
     strips: HashMap<PathBuf, Option<Strip>>,
     waves: HashMap<PathBuf, Option<kinetik_audio::Waveform>>,
     tx: mpsc::Sender<Message>,
@@ -81,6 +94,9 @@ impl Default for Thumbs {
     fn default() -> Self {
         let (tx, rx) = mpsc::channel();
         Self {
+            frames: HashMap::new(),
+            frame_tick: 0,
+            pending_frames: 0,
             strips: HashMap::new(),
             waves: HashMap::new(),
             tx,
@@ -150,6 +166,33 @@ fn extract(path: &Path) -> (f64, Vec<egui::ColorImage>) {
     (step, images)
 }
 
+/// Une image de `path` à l'instant `t`, [`FRAME_W`] px de large.
+fn decode_frame(path: &Path, t: f64) -> Option<egui::ColorImage> {
+    let info = kinetik_vision::video::probe(path).ok()?;
+    let h = (FRAME_W as usize * info.height / info.width.max(1)).max(2) / 2 * 2;
+    let out = Command::new("ffmpeg")
+        .args(["-v", "error", "-nostdin", "-ss", &format!("{t:.3}"), "-i"])
+        .arg(path)
+        .args([
+            "-frames:v",
+            "1",
+            "-vf",
+            &format!("scale={FRAME_W}:{h}"),
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgba",
+            "-",
+        ])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    let n = FRAME_W as usize * h * 4;
+    (out.stdout.len() >= n)
+        .then(|| egui::ColorImage::from_rgba_unmultiplied([FRAME_W as usize, h], &out.stdout[..n]))
+}
+
 impl Thumbs {
     /// Vignettes de `path` (demandées en tâche de fond à la première demande).
     pub fn strip(&mut self, path: &Path) -> Option<&Strip> {
@@ -166,6 +209,35 @@ impl Thumbs {
             });
         }
         self.strips.get(path).and_then(Option::as_ref)
+    }
+
+    /// Image d'aperçu de `path` à l'instant `t` (au dixième de seconde), décodée en tâche de
+    /// fond ; en attendant, la plus proche déjà décodée.
+    pub fn frame(&mut self, path: &Path, t: f64) -> Option<egui::TextureHandle> {
+        let k = (t.max(0.0) * 10.0).round() as i64;
+        self.frame_tick += 1;
+        let tick = self.frame_tick;
+        let key = (path.to_owned(), k);
+        if let Some(entry) = self.frames.get_mut(&key) {
+            entry.1 = tick;
+            if let Some(t) = &entry.0 {
+                return Some(t.clone());
+            }
+        } else if self.pending_frames < 3 {
+            self.pending_frames += 1;
+            self.frames.insert(key.clone(), (None, tick));
+            let tx = self.tx.clone();
+            std::thread::spawn(move || {
+                let image = decode_frame(&key.0, key.1 as f64 / 10.0);
+                let _ = tx.send(Message::Frame { key, image });
+            });
+        }
+        // Repli : l'image décodée la plus proche du même média.
+        self.frames
+            .iter()
+            .filter(|((p, _), (tex, _))| p == path && tex.is_some())
+            .min_by_key(|((_, kk), _)| (kk - k).abs())
+            .and_then(|(_, (tex, _))| tex.clone())
     }
 
     /// Forme d'onde de l'audio de `path` (`None` tant qu'elle se calcule, ou sans audio).
@@ -205,6 +277,29 @@ impl Thumbs {
                 }
                 Message::Audio { path, wave } => {
                     self.waves.insert(path, wave);
+                }
+                Message::Frame { key, image } => {
+                    self.pending_frames = self.pending_frames.saturating_sub(1);
+                    let tex = image.map(|img| {
+                        ctx.load_texture(
+                            format!("aperçu {} {}", key.0.display(), key.1),
+                            img,
+                            egui::TextureOptions::LINEAR,
+                        )
+                    });
+                    let tick = self.frame_tick;
+                    self.frames.insert(key, (tex, tick));
+                    while self.frames.len() > MAX_FRAMES {
+                        let Some(old) = self
+                            .frames
+                            .iter()
+                            .min_by_key(|(_, (_, t))| *t)
+                            .map(|(k, _)| k.clone())
+                        else {
+                            break;
+                        };
+                        self.frames.remove(&old);
+                    }
                 }
             }
         }

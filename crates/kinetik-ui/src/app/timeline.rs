@@ -388,6 +388,22 @@ pub fn ui(ui: &mut egui::Ui, s: &mut State) {
         }
     }
 
+    // Clip glissé depuis la bibliothèque : repère à l'instant visé, ajouté au relâchement.
+    if egui::DragAndDrop::has_payload_of_type::<super::library::DraggedClip>(ui.ctx())
+        && let Some(pos) = ui.input(|i| i.pointer.hover_pos())
+        && tracks.contains(pos)
+    {
+        let t = snap_time(s, &comp, sc.t(pos.x).max(0.0), sc.pps, None);
+        let x = sc.x(t);
+        ui.painter_at(full)
+            .vline(x, tracks.y_range(), Stroke::new(2.0, ACCENT));
+        if ui.input(|i| i.pointer.any_released())
+            && let Some(clip) =
+                egui::DragAndDrop::take_payload::<super::library::DraggedClip>(ui.ctx())
+        {
+            super::library::place(s, &clip.0, t);
+        }
+    }
     // Tête de lecture.
     let x = sc.x(s.time);
     if x >= tracks.left() && x <= tracks.right() {
