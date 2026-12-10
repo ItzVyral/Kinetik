@@ -16,6 +16,19 @@ pub const W: f64 = 1920.0;
 pub const H: f64 = 1080.0;
 /// Une image à 30 i/s, en beats.
 pub const FRAME_BEATS: f64 = BPM / 60.0 / 30.0;
+/// Motion blur de la référence (`render.mjs`) : 4 sous-images sur 0,75 image, centrées.
+pub const SHUTTER_SAMPLES: u32 = 4;
+pub const SHUTTER_ANGLE: f64 = 270.0;
+
+/// Décalages (beats) des sous-images autour d'une image.
+pub fn subframes() -> Vec<f64> {
+    (0..SHUTTER_SAMPLES)
+        .map(|k| {
+            ((f64::from(k) + 0.5) / f64::from(SHUTTER_SAMPLES) - 0.5) * SHUTTER_ANGLE / 360.0
+                * FRAME_BEATS
+        })
+        .collect()
+}
 
 pub type E = EasingFn;
 
@@ -118,17 +131,18 @@ pub fn kf_eval(keys: &[(f64, f64, E)], t: f64) -> f64 {
     keys.last().map_or(0.0, |k| k.1)
 }
 
-/// Échantillonne `f` aux instants des images (30 i/s) entre `from` et `to` (temps local en
-/// beats, `gb0` = beat global du temps local 0), puis retire les clés que l'interpolation
-/// linéaire retrouve à `tol` près. Exact aux images rendues.
+/// Échantillonne `f` aux instants des sous-images de motion blur (4 par image à 30 i/s) entre
+/// `from` et `to` (temps local en beats, `gb0` = beat global du temps local 0), puis retire
+/// les clés que l'interpolation linéaire retrouve à `tol` près. Exact aux instants rendus (un
+/// saut, comme le repli des formes floues, reste entre deux sous-images).
 pub fn bake(f: impl Fn(f64) -> DVec2, from: f64, to: f64, gb0: f64, tol: f64) -> Property<DVec2> {
-    let n0 = ((from + gb0) / FRAME_BEATS).floor() as i64;
-    let n1 = ((to + gb0) / FRAME_BEATS).ceil() as i64;
+    let n0 = ((from + gb0) / FRAME_BEATS).floor() as i64 - 1;
+    let n1 = ((to + gb0) / FRAME_BEATS).ceil() as i64 + 1;
+    let offs = subframes();
     let samples: Vec<(f64, DVec2)> = (n0..=n1)
-        .map(|n| {
-            let lt = n as f64 * FRAME_BEATS - gb0;
-            (lt, f(lt))
-        })
+        .flat_map(|n| offs.iter().map(move |o| n as f64 * FRAME_BEATS + o - gb0))
+        .filter(|lt| *lt >= from - FRAME_BEATS && *lt <= to + FRAME_BEATS)
+        .map(|lt| (lt, f(lt)))
         .collect();
     let mut keep = vec![0usize];
     let mut i = 0;
@@ -824,4 +838,100 @@ pub fn pulse_keys(gb0: f64, from: f64, to: f64) -> Property<DVec2> {
         ));
     }
     Property::Animated(keys)
+}
+
+/// Flou de caméra de la référence (`applyMB`) : flou gaussien anisotrope d'écarts types
+/// `sigma(lt)` (px), plafonnés à 10 et nuls sous 1,2 px sur les deux axes ; échantillonné aux
+/// sous-images. Deux effets : horizontal et vertical.
+pub fn camera_blur(sigma: impl Fn(f64) -> (f64, f64), gb0: f64, end: f64) -> Vec<Effect> {
+    let s = |lt: f64| {
+        let (x, y) = sigma(lt);
+        let (x, y) = (x.abs().min(10.0), y.abs().min(10.0));
+        if x < 1.2 && y < 1.2 {
+            v(0.0, 0.0)
+        } else {
+            v(x, y)
+        }
+    };
+    let keys = bake(s, 0.0, end, gb0, 0.01);
+    let axis = |pick: fn(DVec2) -> f64, dims| {
+        let p = match &keys {
+            Property::Static(d) => Property::Static(pick(*d)),
+            Property::Animated(ks) => Property::Animated(
+                ks.iter()
+                    .map(|k| Keyframe {
+                        t: k.t,
+                        t_beats: k.t_beats,
+                        v: pick(k.v),
+                        ease_in: k.ease_in,
+                        ease_out: k.ease_out,
+                    })
+                    .collect(),
+            ),
+        };
+        match blur(p) {
+            Effect::GaussianBlur { blurriness, .. } => Effect::GaussianBlur {
+                blurriness,
+                dimensions: dims,
+            },
+            e => e,
+        }
+    };
+    vec![
+        axis(|d| d.x, BlurDimensions::Horizontal),
+        axis(|d| d.y, BlurDimensions::Vertical),
+    ]
+}
+
+/// Précomp d'une scène (même durée et tempo), en calque.
+pub fn precomp_layer(name: &str, id: &str) -> Layer {
+    Layer::new(name, LayerKind::Comp(id.to_owned()))
+}
+
+/// Écarts types du flou de caméra 2D (`applyMB(cam, …, Δx·s·k, Δy·s·k)`) : déplacement du point
+/// visé sur une image, à l'échelle de la caméra.
+pub fn cam2d_sigma(cam: &Cam, k: f64) -> impl Fn(f64) -> (f64, f64) + use<> {
+    let (xs, ys, ss) = (cam.x.clone(), cam.y.clone(), cam.s.clone());
+    move |lt| {
+        let at = |t: f64| (kf_eval(&xs, t), kf_eval(&ys, t), kf_eval(&ss, t));
+        let (x, y, s) = at(lt);
+        let (x0, y0, _) = at(lt - FRAME_BEATS);
+        ((x - x0) * s * k, (y - y0) * s * k)
+    }
+}
+
+/// `linear-gradient(angle)` CSS sur une boîte `w × h` (ligne du dégradé passant par le centre).
+pub fn css_linear(w: f64, h: f64, deg: f64, stops: &[(f64, Color)]) -> ShapeItem {
+    let a = deg.to_radians();
+    let dir = v(a.sin(), -a.cos());
+    let half = (w * a.sin().abs() + h * a.cos().abs()) / 2.0;
+    let c = v(w / 2.0, h / 2.0);
+    lin_grad(c - dir * half, c + dir * half, stops)
+}
+
+/// Calque 3D (switch actif).
+pub fn three_d(mut l: Layer) -> Layer {
+    l.switches.three_d = true;
+    l
+}
+
+/// Propriété scalaire → propriété DVec3 (même temps et courbes).
+pub fn as_vec3(
+    p: Property<f64>,
+    f: impl Fn(f64) -> kinetik_core::DVec3,
+) -> Property<kinetik_core::DVec3> {
+    match p {
+        Property::Static(x) => Property::Static(f(x)),
+        Property::Animated(ks) => Property::Animated(
+            ks.into_iter()
+                .map(|k| Keyframe {
+                    t: k.t,
+                    t_beats: k.t_beats,
+                    v: f(k.v),
+                    ease_in: k.ease_in,
+                    ease_out: k.ease_out,
+                })
+                .collect(),
+        ),
+    }
 }

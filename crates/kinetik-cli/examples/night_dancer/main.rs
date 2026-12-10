@@ -15,6 +15,7 @@ mod gfx;
 mod kit;
 mod scene_a;
 mod scene_b;
+mod scene_d3;
 mod scene_other;
 
 use kinetik_core::{
@@ -119,6 +120,14 @@ fn main() {
     );
     main.bg = col(BG);
     main.tempo = Some(tempo());
+    // Motion blur de la référence : 4 sous-images sur 270°, centrées, sur tous les calques.
+    main.motion_blur = kinetik_core::MotionBlur {
+        enabled: true,
+        shutter_angle: SHUTTER_ANGLE,
+        shutter_phase: -SHUTTER_ANGLE / 2.0,
+        samples: SHUTTER_SAMPLES,
+        adaptive: false,
+    };
     main.audio = Some(CompAudio {
         asset: "musique".into(),
         start_in_file: 0.0,
@@ -137,6 +146,11 @@ fn main() {
     project.comps.insert("main".into(), main);
     for c in comps {
         project.comps.insert(c.name.clone(), c);
+    }
+    for c in project.comps.values_mut() {
+        for l in &mut c.layers {
+            l.switches.motion_blur = true;
+        }
     }
     let n: usize = project.comps.values().map(|c| c.layers.len()).sum();
     match kinetik_io::save_project(&out, &project) {

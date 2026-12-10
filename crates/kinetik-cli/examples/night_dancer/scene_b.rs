@@ -115,11 +115,13 @@ pub fn build(
         -kf_eval(&xs, lt) * 0.05
     });
     sc.root(drift_layer);
-    sc.world = camera(&mut sc, &cam, None);
+    // Le contenu sous la caméra est une précomp : le flou de caméra (`applyMB`) s'y applique.
+    let mut w = Scene::new(gb0, end);
+    w.world = camera(&mut w, &cam, None);
 
-    b1(&mut sc, fonts, t);
-    b2(&mut sc, fonts, t, seed);
-    b3(&mut sc, fonts, t);
+    b1(&mut w, fonts, t);
+    b2(&mut w, fonts, t, seed);
+    b3(&mut w, fonts, t);
 
     // Coin orange (à l'écran, au-dessus du world).
     let b = Bx::new(0.0, H - 520.0, 520.0, 520.0).origin(0.0, 1.0);
@@ -136,7 +138,7 @@ pub fn build(
     let wedge = l;
 
     sprinkle(
-        &mut sc,
+        &mut w,
         fonts,
         seed + 11,
         [250.0, 150.0, 1700.0, 1000.0],
@@ -145,7 +147,7 @@ pub fn build(
         30,
     );
     sprinkle(
-        &mut sc,
+        &mut w,
         fonts,
         seed + 12,
         [800.0, 780.0, 1950.0, 1300.0],
@@ -154,7 +156,7 @@ pub fn build(
         18,
     );
     sprinkle(
-        &mut sc,
+        &mut w,
         fonts,
         seed + 13,
         [700.0, 1250.0, 1950.0, 1800.0],
@@ -162,9 +164,17 @@ pub fn build(
         6.25,
         16,
     );
+    let world_id = format!("{id} · monde");
+    let mut wl = precomp_layer("caméra (monde)", &world_id);
+    wl.effects = camera_blur(cam2d_sigma(&cam, 0.12), gb0, end);
+    sc.root(wl);
     sc.root(wedge);
 
-    vec![sc.into_comp(id, "#00000000"), drift_comp]
+    vec![
+        sc.into_comp(id, "#00000000"),
+        w.into_comp(&world_id, "#00000000"),
+        drift_comp,
+    ]
 }
 
 /// Intro blanche (flèche, ellipse qui devient la pupille) et B1.

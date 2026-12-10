@@ -59,6 +59,21 @@ pub fn grid(w: f64, h: f64, step: f64, c: Color, sw: f64) -> Vec<ShapeGroup> {
     vec![group(items)]
 }
 
+/// `ASTER(r, col, sw)` : six traits arrondis.
+pub fn aster(r: f64, c: Color, sw: f64) -> Vec<ShapeGroup> {
+    let mut items = Vec::new();
+    for i in 0..6 {
+        let a = f64::from(i) * std::f64::consts::PI / 6.0;
+        let (s, co) = a.sin_cos();
+        items.push(poly_item(
+            &[v(r + co * r, r + s * r), v(r - co * r, r - s * r)],
+            false,
+        ));
+    }
+    items.push(stroke(c, sw, LineCap::Round));
+    vec![group(items)]
+}
+
 /// `STARBURST(r, n, col)`.
 pub fn starburst(r: f64, n: u32, c: Color) -> Vec<ShapeGroup> {
     let pts: Vec<_> = (0..n * 2)

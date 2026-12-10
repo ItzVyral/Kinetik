@@ -87,16 +87,18 @@ pub fn build(
         -kf_eval(&xs, lt) * 0.08
     });
     sc.root(drift_layer);
-    sc.world = camera(&mut sc, &cam, None);
+    // Le contenu sous la caméra est une précomp : le flou de caméra (`applyMB`) s'y applique.
+    let mut w = Scene::new(gb0, end);
+    w.world = camera(&mut w, &cam, None);
 
-    panel(&mut sc, fonts, seed);
-    squares(&mut sc, fonts);
-    a1(&mut sc, fonts);
-    a2(&mut sc, fonts);
-    a3(&mut sc, fonts, q);
+    panel(&mut w, fonts, seed);
+    squares(&mut w, fonts);
+    a1(&mut w, fonts);
+    a2(&mut w, fonts);
+    a3(&mut w, fonts, q);
 
     sprinkle(
-        &mut sc,
+        &mut w,
         fonts,
         seed + 5,
         [680.0, 60.0, 2200.0, 1000.0],
@@ -105,7 +107,7 @@ pub fn build(
         34,
     );
     sprinkle(
-        &mut sc,
+        &mut w,
         fonts,
         seed + 6,
         [2100.0, 120.0, 3500.0, 980.0],
@@ -114,7 +116,7 @@ pub fn build(
         30,
     );
     sprinkle(
-        &mut sc,
+        &mut w,
         fonts,
         seed + 7,
         [3500.0, 120.0, 4700.0, 980.0],
@@ -123,7 +125,15 @@ pub fn build(
         16,
     );
 
-    vec![sc.into_comp(id, "#00000000"), drift_comp]
+    let world_id = format!("{id} · monde");
+    let mut wl = precomp_layer("caméra (monde)", &world_id);
+    wl.effects = camera_blur(cam2d_sigma(&cam, 0.12), gb0, end);
+    sc.root(wl);
+    vec![
+        sc.into_comp(id, "#00000000"),
+        w.into_comp(&world_id, "#00000000"),
+        drift_comp,
+    ]
 }
 
 /// Panneau illustration (lune, ville en ligne claire).

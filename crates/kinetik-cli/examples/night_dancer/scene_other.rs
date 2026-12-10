@@ -201,6 +201,9 @@ pub fn build_c(fonts: &mut Fonts, gb0: f64, end: f64) -> Vec<Composition> {
         (g.at, frame_rect(1640.0), E::Linear),
         (g.at + g.dur, frame_rect(W), E::InCubic),
     ])));
+    // `applyMB(frame, mb, 0, Δy·s·0,15)` : flou vertical de la plongée finale.
+    let vertical = cam2d_sigma(&cam, 0.15);
+    fl.effects = camera_blur(move |lt| (0.0, vertical(lt).1), gb0, end);
     sc.root(fl);
     let hud = rgba(0, 0, 0, 0.35);
     sc.root(shape_layer(
@@ -239,11 +242,17 @@ struct P2 {
     dur: f64,
 }
 
-/// `buildD`, parties à l'écran seulement (étoile, étiquettes, HUD) ; cartes, bâtons, sol et
-/// ciel en 3D viennent avec la phase 7.
+/// `buildD` : la perspective 3D (précomp, voir `scene_d3`) puis l'étoile, les étiquettes et le
+/// HUD à l'écran.
 pub fn build_d(fonts: &mut Fonts, gb0: f64, end: f64) -> Vec<Composition> {
     let mut sc = Scene::new(gb0, end);
     sc.root(solid("fond", "#C8C8CC"));
+    let keys = crate::scene_d3::keys();
+    let inner = crate::scene_d3::build(fonts, gb0, end);
+    let mut pl = precomp_layer("perspective (3D)", "D · 3D");
+    pl.transform.position = v(0.0, -crate::scene_d3::OY).into();
+    pl.effects = camera_blur(crate::scene_d3::sigma(&keys), gb0, end);
+    sc.root(pl);
     let b = Bx::new(880.0, 14.0, 140.0, 140.0);
     let mut l = shape_layer("étoile", b, gfx::starburst(70.0, 18, col(OR)));
     l.in_beats = Some(2.5);
@@ -316,7 +325,9 @@ pub fn build_d(fonts: &mut Fonts, gb0: f64, end: f64) -> Vec<Composition> {
     hud_text(&mut sc, fonts, "!", 1872.0, 34.0, INK);
     hud_text(&mut sc, fonts, "✱ ∷", 22.0, 1050.0, INK);
     hud_text(&mut sc, fonts, "↖", 1862.0, 1049.0, INK);
-    vec![sc.into_comp("D", "#C8C8CC")]
+    let mut out = vec![sc.into_comp("D", "#C8C8CC")];
+    out.extend(inner);
+    out
 }
 
 /// `buildEnd` : carte titre. L'opacité de sortie est sur le calque de la scène.
