@@ -69,6 +69,98 @@ pub fn attach_music(project: &mut Project, comp_id: &str, path: &std::path::Path
     id
 }
 
+/// Identifiant d'asset libre tiré du nom du fichier (`clip`, `clip_2`…).
+pub fn asset_id(project: &Project, path: &std::path::Path) -> String {
+    let stem = path
+        .file_stem()
+        .map_or_else(|| "media".into(), |s| s.to_string_lossy().into_owned());
+    let base: String = stem
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let mut id = base.clone();
+    let mut n = 2;
+    while project.assets.contains_key(&id) {
+        id = format!("{base}_{n}");
+        n += 1;
+    }
+    id
+}
+
+/// Chemin d'asset : relatif au dossier du projet quand le fichier s'y trouve (le projet reste
+/// déplaçable avec ses médias), absolu sinon.
+pub fn asset_path(path: &std::path::Path, project_dir: Option<&std::path::Path>) -> String {
+    project_dir
+        .and_then(|d| path.strip_prefix(d).ok())
+        .unwrap_or(path)
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// Média à importer : taille en pixels et durée (`None` : image fixe).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MediaFacts {
+    pub size: (u32, u32),
+    pub duration: Option<f64>,
+}
+
+/// Ajoute le média `path` aux assets et un calque métrage en haut de la pile, à l'instant `t` :
+/// centré, mis à l'échelle pour tenir entier dans la comp (proportions gardées), point
+/// d'ancrage au centre de l'image. Une vidéo dure sa longueur ; une image fixe, jusqu'à la fin
+/// de la comp. Renvoie l'identifiant de l'asset.
+pub fn import_footage(
+    project: &mut Project,
+    comp_id: &str,
+    path: &std::path::Path,
+    project_dir: Option<&std::path::Path>,
+    media: MediaFacts,
+    t: f64,
+) -> Option<String> {
+    let id = asset_id(project, path);
+    let comp = project.comps.get(comp_id)?;
+    let (w, h) = (
+        f64::from(media.size.0.max(1)),
+        f64::from(media.size.1.max(1)),
+    );
+    let (cw, ch) = (f64::from(comp.size.0), f64::from(comp.size.1));
+    let k = round6((cw / w).min(ch / h) * 100.0);
+    let name = path
+        .file_name()
+        .map_or_else(|| id.clone(), |n| n.to_string_lossy().into_owned());
+    let mut layer = Layer::new(name, LayerKind::Footage(id.clone()));
+    layer.transform.anchor = Property::Static(DVec2::new(w / 2.0, h / 2.0));
+    layer.transform.position = Property::Static(DVec2::new(cw / 2.0, ch / 2.0));
+    layer.transform.scale = Property::Static(DVec2::new(k, k));
+    let tempo = comp.tempo;
+    set_comp_time(&mut layer.in_point, &mut layer.in_beats, t, tempo.as_ref());
+    set_comp_time(&mut layer.start, &mut layer.start_beats, t, tempo.as_ref());
+    if let Some(d) = media.duration.filter(|d| *d > 0.0) {
+        let out = (t + d).min(comp.duration);
+        set_comp_time(
+            &mut layer.out_point,
+            &mut layer.out_beats,
+            out,
+            tempo.as_ref(),
+        );
+    }
+    project.assets.insert(
+        id.clone(),
+        kinetik_core::Asset {
+            path: asset_path(path, project_dir),
+            sha256: None,
+            size: Some(media.size),
+        },
+    );
+    insert_layer(project.comps.get_mut(comp_id)?, layer);
+    Some(id)
+}
+
 /// Insère un calque en haut de la pile (comme AE) avec un identifiant neuf ; renvoie son indice.
 pub fn insert_layer(comp: &mut Composition, mut layer: Layer) -> usize {
     if layer.id.is_none() {
@@ -565,6 +657,69 @@ mod tests {
                 ("Dela Gothic One".to_owned(), 1),
             ]
         );
+    }
+
+    #[test]
+    fn footage_fits_the_comp() {
+        let mut p = Project::default();
+        let mut c = comp();
+        c.tempo = Some(Tempo::new(120.0, 0.0, 4));
+        p.comps.insert("main".into(), c);
+        let dir = std::path::Path::new("/projets/edit");
+        let media = MediaFacts {
+            size: (1280, 720),
+            duration: Some(3.0),
+        };
+        let id = import_footage(
+            &mut p,
+            "main",
+            std::path::Path::new("/projets/edit/clips/Plan 12.mp4"),
+            Some(dir),
+            media,
+            1.0,
+        )
+        .unwrap();
+        assert_eq!(id, "plan_12");
+        assert_eq!(p.assets[&id].path, "clips/Plan 12.mp4");
+        assert_eq!(p.assets[&id].size, Some((1280, 720)));
+        let c = &p.comps["main"];
+        let l = &c.layers[0];
+        assert_eq!(l.name, "Plan 12.mp4");
+        // 1280×720 dans 1920×1080 : ×150, centré.
+        assert_eq!(
+            l.transform.scale,
+            Property::Static(DVec2::new(150.0, 150.0))
+        );
+        assert_eq!(
+            l.transform.anchor,
+            Property::Static(DVec2::new(640.0, 360.0))
+        );
+        let tempo = c.tempo.as_ref();
+        assert_eq!(
+            (l.in_beats, l.start_beats, l.out_beats),
+            (Some(2.0), Some(2.0), Some(8.0))
+        );
+        assert!((l.out_time(tempo, c.duration) - 4.0).abs() < 1e-9);
+        // Même nom : identifiant libre ; une image fixe va jusqu'à la fin de la comp.
+        let still = MediaFacts {
+            size: (1080, 1920),
+            duration: None,
+        };
+        let id2 = import_footage(
+            &mut p,
+            "main",
+            std::path::Path::new("/ailleurs/Plan 12.png"),
+            Some(dir),
+            still,
+            0.0,
+        )
+        .unwrap();
+        assert_eq!(id2, "plan_12_2");
+        assert_eq!(p.assets[&id2].path, "/ailleurs/Plan 12.png");
+        let l = &p.comps["main"].layers[0];
+        assert!((l.out_time(None, 10.0) - 10.0).abs() < 1e-9);
+        let k = 1080.0 / 1920.0 * 100.0;
+        assert_eq!(l.transform.scale, Property::Static(DVec2::new(k, k)));
     }
 
     #[test]
