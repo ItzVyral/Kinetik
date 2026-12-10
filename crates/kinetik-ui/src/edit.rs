@@ -6,9 +6,9 @@
 use crate::props::{Animated, PropId};
 use glam::DVec2;
 use kinetik_core::{
-    Color, Composition, Ease, Keyframe, Layer, LayerKind, LineCap, LineJoin, Path, Property,
-    ShapeGroup, ShapeItem, ShapeLayer, SolidLayer, Tempo, TextAlign, TextAnimator, TextLayer,
-    TextPreset, Transform,
+    Color, Composition, Ease, Keyframe, Layer, LayerKind, LineCap, LineJoin, Path, Project,
+    Property, ShapeGroup, ShapeItem, ShapeLayer, SolidLayer, Tempo, TextAlign, TextAnimator,
+    TextLayer, TextPreset, Transform,
 };
 
 fn round6(x: f64) -> f64 {
@@ -32,6 +32,40 @@ pub fn set_comp_time(
             *beats = None;
         }
     }
+}
+
+/// Ajoute la musique `path` aux médias et l'attache à la composition (début du fichier, sans
+/// fondu) ; renvoie l'identifiant du média.
+pub fn attach_music(project: &mut Project, comp_id: &str, path: &std::path::Path) -> String {
+    let name = path
+        .file_stem()
+        .map_or_else(|| "musique".into(), |s| s.to_string_lossy().into_owned());
+    let id: String = name
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    project.assets.insert(
+        id.clone(),
+        kinetik_core::Asset {
+            path: path.to_string_lossy().into_owned(),
+            sha256: None,
+        },
+    );
+    if let Some(c) = project.comps.get_mut(comp_id) {
+        c.audio = Some(kinetik_core::CompAudio {
+            asset: id.clone(),
+            start_in_file: 0.0,
+            fade_in: 0.0,
+            fade_out: 0.0,
+        });
+    }
+    id
 }
 
 /// Insère un calque en haut de la pile (comme AE) avec un identifiant neuf ; renvoie son indice.

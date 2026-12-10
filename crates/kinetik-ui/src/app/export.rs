@@ -2,9 +2,10 @@
 //! H.264 par ffmpeg avec la musique de la composition (coupe, fondu, délai AAC compensé).
 
 use super::State;
+use kinetik_core::Project;
 use kinetik_export::{AudioTrack, FfmpegEncoder, H264Settings};
 use kinetik_render::Renderer;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, channel};
@@ -21,7 +22,7 @@ pub struct ExportJob {
 impl ExportJob {
     /// Demande le fichier de sortie puis lance l'export.
     pub fn start(s: &mut State) -> Option<Self> {
-        let comp = s.doc.comp()?.clone();
+        let total = s.doc.comp()?.frame_count().max(0) as u64;
         let stem = s
             .doc
             .path
@@ -40,37 +41,11 @@ impl ExportJob {
         let project = s.doc.project.clone();
         let comp_id = s.doc.comp_id.clone();
         let dir = s.project_dir();
-        let total = comp.frame_count().max(0) as u64;
         let done = Arc::new(AtomicU64::new(0));
         let (tx, rx) = channel();
         let (out, counter) = (output.clone(), done.clone());
         std::thread::spawn(move || {
-            let run = || -> Result<(), String> {
-                let mut renderer = Renderer::new().map_err(|e| e.to_string())?;
-                let (w, h) = comp.size;
-                let mut settings = H264Settings::new(w, h, comp.fps);
-                if let Some(a) = &comp.audio
-                    && let Some(asset) = project.assets.get(&a.asset)
-                {
-                    let path = dir.join(&asset.path);
-                    let duration = comp.frame_count() as f64 / comp.fps.fps();
-                    let mut track = AudioTrack::new(path, a.start_in_file, duration);
-                    track.fade_in = a.fade_in;
-                    track.fade_out = a.fade_out;
-                    settings.audio = Some(track);
-                }
-                let mut enc = FfmpegEncoder::spawn(&out, settings).map_err(|e| e.to_string())?;
-                for n in 0..comp.frame_count() {
-                    let img = renderer
-                        .render(&project, &comp_id, comp.fps.frame_to_time(n))
-                        .map_err(|e| e.to_string())?;
-                    enc.write_frame(&img).map_err(|e| e.to_string())?;
-                    counter.store(n as u64 + 1, Ordering::Relaxed);
-                }
-                enc.finish().map_err(|e| e.to_string())?;
-                Ok(())
-            };
-            let _ = tx.send(run());
+            let _ = tx.send(export_video(&project, &comp_id, &dir, &out, &counter));
         });
         s.set_status(format!("Export vers {}…", output.display()));
         Some(Self {
@@ -94,4 +69,41 @@ impl ExportJob {
             Err(e) => format!("Échec de l'export : {e}"),
         })
     }
+}
+
+/// Rend la composition `comp_id` en H.264 vers `output`, avec sa musique (chemins relatifs à
+/// `dir`) ; `progress` reçoit le nombre d'images écrites.
+pub fn export_video(
+    project: &Project,
+    comp_id: &str,
+    dir: &Path,
+    output: &Path,
+    progress: &AtomicU64,
+) -> Result<(), String> {
+    let comp = project
+        .comps
+        .get(comp_id)
+        .ok_or_else(|| format!("composition « {comp_id} » introuvable"))?;
+    let mut renderer = Renderer::new().map_err(|e| e.to_string())?;
+    let (w, h) = comp.size;
+    let mut settings = H264Settings::new(w, h, comp.fps);
+    if let Some(a) = &comp.audio
+        && let Some(asset) = project.assets.get(&a.asset)
+    {
+        let duration = comp.frame_count() as f64 / comp.fps.fps();
+        let mut track = AudioTrack::new(dir.join(&asset.path), a.start_in_file, duration);
+        track.fade_in = a.fade_in;
+        track.fade_out = a.fade_out;
+        settings.audio = Some(track);
+    }
+    let mut enc = FfmpegEncoder::spawn(output, settings).map_err(|e| e.to_string())?;
+    for n in 0..comp.frame_count() {
+        let img = renderer
+            .render(project, comp_id, comp.fps.frame_to_time(n))
+            .map_err(|e| e.to_string())?;
+        enc.write_frame(&img).map_err(|e| e.to_string())?;
+        progress.store(n as u64 + 1, Ordering::Relaxed);
+    }
+    enc.finish().map_err(|e| e.to_string())?;
+    Ok(())
 }
