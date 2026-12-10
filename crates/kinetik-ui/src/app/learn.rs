@@ -115,7 +115,7 @@ pub fn panel(ui: &mut egui::Ui, s: &mut State) {
         ui,
         "MP3, WAV, FLAC, M4A… La forme d'onde s'affiche dans la timeline.",
     );
-    if ui.button("🎵 Importer une musique… (Ctrl+I)").clicked() {
+    if ui.button("🎵 Importer une musique…").clicked() {
         s.request(Action::ImportAudio);
     }
 

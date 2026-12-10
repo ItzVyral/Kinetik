@@ -31,22 +31,45 @@ pub fn project(ui: &mut egui::Ui, s: &mut State) {
     }
     ui.separator();
     ui.heading("Médias");
-    let assets: Vec<(String, String)> = s
+    let assets: Vec<(String, kinetik_core::Asset)> = s
         .doc
         .project
         .assets
         .iter()
-        .map(|(id, a)| (id.clone(), a.path.clone()))
+        .map(|(id, a)| (id.clone(), a.clone()))
         .collect();
     if assets.is_empty() {
-        ui.label(RichText::new("Aucun média").italics().color(Color32::GRAY));
+        ui.label(
+            RichText::new("Aucun média. Glissez des fichiers sur la fenêtre, ou Ctrl+I.")
+                .italics()
+                .color(Color32::GRAY),
+        );
     }
-    for (id, path) in assets {
-        ui.label(format!("🎵 {id}")).on_hover_text(path);
+    for (id, asset) in assets {
+        let (path, size) = (asset.path, asset.size);
+        let ext = std::path::Path::new(&path)
+            .extension()
+            .map(|e| e.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        let icon = match (size, ext.as_str()) {
+            (Some(_), "png" | "jpg" | "jpeg" | "webp" | "bmp" | "tif" | "tiff") => "🖼",
+            (Some(_), _) => "🎞",
+            _ => "🎵",
+        };
+        let text = match size {
+            Some((w, h)) => format!("{icon} {id}  {w}×{h}"),
+            None => format!("{icon} {id}"),
+        };
+        ui.label(text).on_hover_text(path);
     }
-    if ui.button("Importer une musique… (Ctrl+I)").clicked() {
-        s.request(Action::ImportAudio);
-    }
+    ui.horizontal_wrapped(|ui| {
+        if ui.button("Importer… (Ctrl+I)").clicked() {
+            s.request(Action::ImportFile);
+        }
+        if ui.button("Musique…").clicked() {
+            s.request(Action::ImportAudio);
+        }
+    });
     ui.separator();
     ui.heading("Calques");
     ui.horizontal_wrapped(|ui| {

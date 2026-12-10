@@ -321,6 +321,7 @@ pub fn comp_menu(ui: &mut egui::Ui, s: &mut State) {
     check_item(ui, s, Action::SafeZones, s.safe_zones);
     check_item(ui, s, Action::TransparencyGrid, s.viewer.transparency_grid);
     ui.separator();
+    menu_item(ui, s, Action::ImportFile);
     menu_item(ui, s, Action::ImportAudio);
     menu_item(ui, s, Action::DetectTempo);
     menu_item(ui, s, Action::CompSettings);
@@ -416,6 +417,7 @@ pub fn project_menu(ui: &mut egui::Ui, s: &mut State) {
         s.new_comp();
         ui.close();
     }
+    menu_item(ui, s, Action::ImportFile);
     menu_item(ui, s, Action::ImportAudio);
     menu_item(ui, s, Action::ImportSvg);
     menu_item(ui, s, Action::Assistant);

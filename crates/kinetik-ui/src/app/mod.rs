@@ -559,7 +559,8 @@ impl std::fmt::Debug for State {
     }
 }
 
-/// Capture de contrôle (`KINETIK_SCREENSHOT=fichier.png`) : exécute les actions de
+/// Capture de contrôle (`KINETIK_SCREENSHOT=fichier.png`) : importe les fichiers de
+/// `KINETIK_SCREENSHOT_IMPORT` (comme un glisser-déposer), exécute les actions de
 /// `KINETIK_SCREENSHOT_ACTIONS` (noms séparés par des virgules), écrit la fenêtre après
 /// `KINETIK_SCREENSHOT_FRAMES` images (40 par défaut), affiche la cadence de lecture et quitte.
 #[derive(Debug)]
@@ -600,6 +601,12 @@ impl Screenshot {
         ctx.request_repaint_after(std::time::Duration::from_millis(30));
         ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
         if self.frames == 3 {
+            // Fichiers importés comme par glisser-déposer (chemins séparés par « : »).
+            if let Some(list) = std::env::var_os("KINETIK_SCREENSHOT_IMPORT") {
+                for p in std::env::split_paths(&list) {
+                    s.import_path(&p);
+                }
+            }
             for a in self.actions.drain(..) {
                 s.run(a, ctx);
             }
@@ -774,6 +781,35 @@ impl eframe::App for KinetikApp {
             ctx.request_repaint();
         }
         s.keyboard(&ctx);
+        // Glisser-déposer de fichiers sur la fenêtre : importés dans la comp active.
+        let (dropped, hovering) = ctx.input(|i| {
+            (
+                i.raw
+                    .dropped_files
+                    .iter()
+                    .map(|f| f.path().to_path_buf())
+                    .collect::<Vec<_>>(),
+                !i.raw.hovered_files.is_empty(),
+            )
+        });
+        for p in &dropped {
+            s.import_path(p);
+        }
+        if hovering {
+            let rect = ctx.content_rect();
+            let painter = ctx.layer_painter(egui::LayerId::new(
+                egui::Order::Foreground,
+                egui::Id::unique("dépôt"),
+            ));
+            painter.rect_filled(rect, 0.0, egui::Color32::from_black_alpha(150));
+            painter.text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "Déposez pour importer (vidéo, image, musique, SVG)",
+                egui::FontId::proportional(26.0),
+                egui::Color32::WHITE,
+            );
+        }
 
         if let Some(w) = s.workspace.take() {
             self.dock = w.layout();
@@ -831,6 +867,7 @@ fn menus(ui: &mut egui::Ui, s: &mut State, dock: &mut DockState<Tab>) {
                 menu_item(ui, s, a);
             }
             ui.separator();
+            menu_item(ui, s, Action::ImportFile);
             menu_item(ui, s, Action::ImportAudio);
             menu_item(ui, s, Action::ImportSvg);
             menu_item(ui, s, Action::Assistant);
@@ -1481,9 +1518,91 @@ impl State {
         else {
             return;
         };
+        self.attach_music_path(&p);
+    }
+
+    /// Fichier › Importer (Ctrl+I, comme AE) : un ou plusieurs fichiers, quel que soit le type.
+    fn import_dialog(&mut self) {
+        let Some(paths) = rfd::FileDialog::new()
+            .add_filter(
+                "Médias",
+                &[
+                    "mp4", "mov", "webm", "mkv", "avi", "m4v", "gif", "png", "jpg", "jpeg", "webp",
+                    "bmp", "tif", "tiff", "mp3", "wav", "flac", "m4a", "aac", "ogg", "opus", "svg",
+                    "kinetik",
+                ],
+            )
+            .pick_files()
+        else {
+            return;
+        };
+        for p in paths {
+            self.import_path(&p);
+        }
+    }
+
+    /// Importe un fichier selon son type (menu Importer, glisser-déposer) : vidéo ou image →
+    /// calque métrage au temps courant ; musique → musique de la comp ; SVG → calque de forme ;
+    /// `.kinetik` → ouverture du projet.
+    pub fn import_path(&mut self, p: &Path) {
+        const AUDIO: [&str; 8] = ["mp3", "wav", "flac", "m4a", "aac", "ogg", "opus", "wma"];
+        let ext = p
+            .extension()
+            .map(|e| e.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        match ext.as_str() {
+            "kinetik" => self.open_path(p),
+            "svg" => match kinetik_io::svg_layer(p) {
+                Ok(layer) => {
+                    self.add_layer("Importer un SVG", |_, _| layer);
+                    self.set_status(format!("SVG importé : {}", p.display()));
+                }
+                Err(e) => self.set_status(format!("{} : {e}", p.display())),
+            },
+            e if AUDIO.contains(&e) => self.attach_music_path(p),
+            _ => match kinetik_render::footage::probe(p) {
+                Ok(info) => {
+                    let media = edit::MediaFacts {
+                        size: (info.width, info.height),
+                        duration: info.fps.zip(info.frames).map(|(fps, n)| n as f64 / fps),
+                    };
+                    let comp_id = self.doc.comp_id.clone();
+                    let dir = self
+                        .doc
+                        .path
+                        .as_ref()
+                        .and_then(|d| d.parent())
+                        .map(Path::to_owned);
+                    let t = self.frame_time(self.time);
+                    let name = p.file_name().map(|n| n.to_string_lossy().into_owned());
+                    let mut done = false;
+                    self.doc.edit_project("Importer un métrage", |proj| {
+                        done = edit::import_footage(proj, &comp_id, p, dir.as_deref(), media, t)
+                            .is_some();
+                    });
+                    if done {
+                        self.doc.selection.only_layer(0);
+                        self.set_status(format!(
+                            "Importé : {} ({}×{})",
+                            name.unwrap_or_default(),
+                            info.width,
+                            info.height
+                        ));
+                    }
+                }
+                // Une vidéo sans image (fichier audio en .mp4, par exemple) devient la musique.
+                Err(_) if ext == "mp4" || ext == "m4v" || ext == "webm" || ext == "mkv" => {
+                    self.attach_music_path(p);
+                }
+                Err(e) => self.set_status(format!("Import impossible : {e}")),
+            },
+        }
+    }
+
+    fn attach_music_path(&mut self, p: &Path) {
         let comp_id = self.doc.comp_id.clone();
         self.doc.edit_project("Importer une musique", |proj| {
-            crate::edit::attach_music(proj, &comp_id, &p);
+            crate::edit::attach_music(proj, &comp_id, p);
         });
         self.load_music();
         self.set_status("Musique importée : « Détecter le tempo » pour caler la grille");
@@ -1698,13 +1817,14 @@ impl State {
                 };
                 self.set_status(format!("Magnétisme {state}"));
             }
+            Action::ImportFile => self.import_dialog(),
             Action::ImportAudio => self.import_audio(),
             Action::ImportSvg => self.import_svg(),
             Action::DetectTempo => {
                 let msg = match self.music.as_mut().map(audio::Music::analyze) {
                     Some(true) => "Analyse du tempo…",
                     Some(false) => "Musique en cours de décodage, réessayez",
-                    None => "Importez d'abord une musique (Ctrl+I)",
+                    None => "Importez d'abord une musique (Fichier › Importer, Ctrl+I)",
                 };
                 self.set_status(msg);
             }
