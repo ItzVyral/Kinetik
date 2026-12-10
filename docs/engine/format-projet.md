@@ -41,5 +41,26 @@
 )
 ```
 
+## Métrage (vidéo, image)
+Un calque `Footage("id")` affiche l'asset `id` : vidéo (décodée par ffmpeg) ou image fixe. Son
+image est posée au coin haut gauche du calque, en pixels du média ; le temps du calque est le
+temps dans le média (`start` choisit le point d'entrée : `start = entrée dans la comp − entrée
+dans le clip`). Avant le début du média : première image ; après la fin : dernière image. La
+taille de l'asset (`size`) donne la boîte du calque (effets, caches, sélection) ; absente, c'est
+celle de la comp.
+
+```ron
+assets: {
+  "clip": (path: "clips/plan-12.mp4", size: (1920, 1080)),
+},
+// …
+(
+  name: "plan 12", kind: Footage("clip"),
+  // Cadrage 9:16 d'une source 16:9 : remplir la hauteur, centré sur x = 1200 de la source.
+  transform: ( anchor: (1200.0, 540.0), position: (540.0, 960.0), scale: (177.78, 177.78) ),
+  in_point: 4.0, out_point: 5.67, start: 1.5,   // clip lu à partir de 2,5 s
+),
+```
+
 ## Import de la référence
 `reference/night-dancer-motion.js` contient toutes les scènes de la vidéo de référence : positions, temps en beats, easings et textes. **Premier test d'acceptation de Kinetik : reconstruire ce montage dans un `.kinetik` et obtenir un rendu visuellement identique** (voir `PLAN.md`, phase 6).
