@@ -139,6 +139,13 @@ fn blur() {
     golden("blur", "tests/golden/blur.kinetik", 0.0);
 }
 
+/// Grain (`feTurbulence` de la spécification Filter Effects) : tuile raccordée décalée en
+/// produit à 5 %, motif opaque basse fréquence.
+#[test]
+fn grain() {
+    golden("grain", "tests/golden/grain.kinetik", 0.0);
+}
+
 #[test]
 fn layers() {
     golden("layers", "tests/golden/layers.kinetik", 0.0);

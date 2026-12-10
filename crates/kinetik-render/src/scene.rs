@@ -260,7 +260,10 @@ fn blur_sigma(layer: &Layer, t: f64, tempo: Option<&Tempo>, affine: Affine) -> (
         let Effect::GaussianBlur {
             blurriness,
             dimensions,
-        } = e;
+        } = e
+        else {
+            continue;
+        };
         let sigma = kinetik_anim::value_at(blurriness, t, tempo).max(0.0)
             * kinetik_core::effect::BLURRINESS_TO_SIGMA
             * scale;
@@ -351,6 +354,56 @@ pub struct Frame {
     pub offscreen: Vec<Offscreen>,
 }
 
+/// Taille de la boîte d'un calque solide ou précomposé (taille de la comp sinon).
+fn layer_size(project: &Project, comp: &Composition, layer: &Layer) -> (f64, f64) {
+    let (w, h) = match &layer.kind {
+        LayerKind::Solid(s) => s.size.unwrap_or(comp.size),
+        LayerKind::Comp(id) => project.comps.get(id).map_or(comp.size, |c| c.size),
+        _ => comp.size,
+    };
+    (f64::from(w), f64::from(h))
+}
+
+/// Effet `Turbulence` : la tuile de bruit répétée remplit la boîte du calque.
+fn draw_turbulence(
+    scene: &mut Scene,
+    effect: &Effect,
+    (w, h): (f64, f64),
+    t: f64,
+    tempo: Option<&Tempo>,
+    affine: Affine,
+) {
+    let Effect::Turbulence {
+        base_frequency,
+        octaves,
+        seed,
+        fractal,
+        tile,
+        offset,
+    } = effect
+    else {
+        return;
+    };
+    let size = tile.unwrap_or((w.ceil() as u32, h.ceil() as u32));
+    let image = crate::turbulence::image(&crate::turbulence::Params {
+        base_frequency: (*base_frequency, *base_frequency),
+        octaves: *octaves,
+        seed: *seed,
+        fractal: *fractal,
+        size: (size.0.max(1), size.1.max(1)),
+        stitch: tile.is_some(),
+    });
+    let brush = peniko::ImageBrush::new(image).with_extend(peniko::Extend::Repeat);
+    let off = kinetik_anim::value_at(offset, t, tempo);
+    scene.fill(
+        Fill::NonZero,
+        affine,
+        &brush,
+        Some(Affine::translate((off.x, off.y))),
+        &Rect::new(0.0, 0.0, w, h),
+    );
+}
+
 /// Contenu d'un calque (sans opacité, masques ni effets).
 #[allow(clippy::too_many_arguments, reason = "contexte de rendu d'une comp")]
 fn draw_layer(
@@ -364,6 +417,21 @@ fn draw_layer(
     depth: u32,
 ) {
     let tempo = comp.tempo.as_ref();
+    if let Some(e) = layer
+        .effects
+        .iter()
+        .find(|e| matches!(e, Effect::Turbulence { .. }))
+    {
+        draw_turbulence(
+            scene,
+            e,
+            layer_size(project, comp, layer),
+            local_t,
+            tempo,
+            affine,
+        );
+        return;
+    }
     match &layer.kind {
         LayerKind::Solid(solid) => {
             let (w, h) = solid.size.unwrap_or(comp.size);

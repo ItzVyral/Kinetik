@@ -8,6 +8,7 @@ pub mod image;
 mod offscreen;
 pub mod scene;
 mod text;
+pub mod turbulence;
 
 pub use gpu::{GpuError, GpuRenderer};
 pub use image::{Image, max_abs_diff, ssim};
