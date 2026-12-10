@@ -3,7 +3,7 @@
 
 #![allow(clippy::unwrap_used, reason = "tests : unwrap autorisé (CLAUDE.md)")]
 
-use kinetik_render::GpuRenderer;
+use kinetik_render::{Frame, GpuRenderer};
 use vello::Scene;
 use vello::kurbo::{Affine, Rect};
 use vello::peniko::{Color, Fill};
@@ -26,7 +26,8 @@ fn renders_and_reads_back_pixels() {
         None,
         &Rect::new(10.0, 0.0, 20.0, 8.0),
     );
-    let img = gpu.render(&scene, 20, 8).expect("rendu");
+    let frame = Frame::from(scene);
+    let img = gpu.render(&frame, 20, 8).expect("rendu");
     assert_eq!((img.width, img.height), (20, 8));
     assert_eq!(img.pixel(3, 3), Some([255, 115, 0, 255]));
     // Alpha droit après relecture : la couleur d'origine est retrouvée (±1).
@@ -36,7 +37,7 @@ fn renders_and_reads_back_pixels() {
         assert!(got.abs_diff(want) <= 1, "{p:?}");
     }
     // Tailles successives différentes : la cible est recréée.
-    let small = gpu.render(&scene, 4, 4).expect("rendu");
+    let small = gpu.render(&frame, 4, 4).expect("rendu");
     assert_eq!(small.pixel(0, 0), Some([255, 115, 0, 255]));
 }
 
@@ -51,7 +52,8 @@ fn rendering_is_deterministic() {
         None,
         &Rect::new(5.3, 2.1, 40.7, 30.9),
     );
-    let a = gpu.render(&scene, 48, 40).unwrap();
-    let b = gpu.render(&scene, 48, 40).unwrap();
+    let frame = Frame::from(scene);
+    let a = gpu.render(&frame, 48, 40).unwrap();
+    let b = gpu.render(&frame, 48, 40).unwrap();
     assert_eq!(a, b);
 }

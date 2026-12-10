@@ -5,9 +5,11 @@
 //! `docs/after-effects/06-motion-blur-rendu.md` §2).
 
 use crate::Image;
+use crate::offscreen::Blur;
+use crate::scene::Frame;
 use std::fmt;
 use vello::peniko::Color as PenikoColor;
-use vello::{AaConfig, AaSupport, RenderParams, Renderer, RendererOptions, Scene, wgpu};
+use vello::{AaConfig, AaSupport, RenderParams, Renderer, RendererOptions, wgpu};
 
 /// Erreur d'initialisation ou de rendu GPU.
 #[derive(Debug)]
@@ -50,6 +52,7 @@ pub struct GpuRenderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
     renderer: Renderer,
+    blur: Blur,
     target: Option<Target>,
     adapter_name: String,
 }
@@ -101,10 +104,12 @@ impl GpuRenderer {
             },
         )
         .map_err(|e| GpuError::Vello(e.to_string()))?;
+        let blur = Blur::new(&device);
         Ok(Self {
             device,
             queue,
             renderer,
+            blur,
             target: None,
             adapter_name,
         })
@@ -163,9 +168,10 @@ impl GpuRenderer {
 
     /// Rend une scène dans une texture de l'appelant (`Rgba8Unorm`, usage `STORAGE_BINDING`),
     /// sans relecture : pour l'affichage temps réel.
+    /// Rend `frame` (rendus hors écran puis scène principale) dans `view`.
     pub fn render_to_view(
         &mut self,
-        scene: &Scene,
+        frame: &Frame,
         view: &wgpu::TextureView,
         width: u32,
         height: u32,
@@ -176,13 +182,18 @@ impl GpuRenderer {
             height: height.max(1),
             antialiasing_method: AaConfig::Area,
         };
-        self.renderer
-            .render_to_texture(&self.device, &self.queue, scene, view, &params)
-            .map_err(|e| GpuError::Vello(e.to_string()))
+        self.blur
+            .run(&self.device, &self.queue, &mut self.renderer, frame)?;
+        let r = self
+            .renderer
+            .render_to_texture(&self.device, &self.queue, &frame.scene, view, &params)
+            .map_err(|e| GpuError::Vello(e.to_string()));
+        Blur::release(&mut self.renderer, frame);
+        r
     }
 
     /// Rend une scène sur fond transparent et relit l'image (sRGB, alpha droit).
-    pub fn render(&mut self, scene: &Scene, width: u32, height: u32) -> Result<Image, GpuError> {
+    pub fn render(&mut self, frame: &Frame, width: u32, height: u32) -> Result<Image, GpuError> {
         let (width, height) = (width.max(1), height.max(1));
         self.target(width, height);
         let Some(target) = &self.target else {
@@ -194,9 +205,20 @@ impl GpuRenderer {
             height,
             antialiasing_method: AaConfig::Area,
         };
-        self.renderer
-            .render_to_texture(&self.device, &self.queue, scene, &target.view, &params)
-            .map_err(|e| GpuError::Vello(e.to_string()))?;
+        self.blur
+            .run(&self.device, &self.queue, &mut self.renderer, frame)?;
+        let r = self
+            .renderer
+            .render_to_texture(
+                &self.device,
+                &self.queue,
+                &frame.scene,
+                &target.view,
+                &params,
+            )
+            .map_err(|e| GpuError::Vello(e.to_string()));
+        Blur::release(&mut self.renderer, frame);
+        r?;
 
         let mut encoder = self
             .device

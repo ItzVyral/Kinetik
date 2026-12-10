@@ -20,6 +20,10 @@ pub(crate) struct TextCtx<'a> {
     pub fonts: &'a mut FontDb,
     /// Caractères sans glyphe rencontrés (tofu), sans doublon.
     pub missing: &'a mut Vec<char>,
+    /// Rendus hors écran (calques floutés) à exécuter avant la scène.
+    pub offscreen: &'a mut Vec<crate::scene::Offscreen>,
+    /// Rectangle de sortie (comp racine).
+    pub out: vello::kurbo::Rect,
 }
 
 fn affine(m: DMat3) -> Affine {

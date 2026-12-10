@@ -133,6 +133,12 @@ fn masks() {
     golden("masks", "tests/golden/masks.kinetik", 0.25);
 }
 
+/// Flou gaussien de calque (σ = 0,3 × blurriness) : deux axes, horizontal, après un masque, texte.
+#[test]
+fn blur() {
+    golden("blur", "tests/golden/blur.kinetik", 0.0);
+}
+
 #[test]
 fn layers() {
     golden("layers", "tests/golden/layers.kinetik", 0.0);

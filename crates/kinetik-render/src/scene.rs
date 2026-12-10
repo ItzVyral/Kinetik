@@ -9,8 +9,8 @@
 use crate::text::{TextCtx, draw_text};
 use kinetik_anim::{evaluate_transform, world_matrices};
 use kinetik_core::{
-    BlendMode, Color, Composition, FillRule, Gradient, Layer, LayerKind, Mask, MaskMode, Project,
-    Tempo,
+    BlendMode, BlurDimensions, Color, Composition, Effect, FillRule, Gradient, Layer, LayerKind,
+    Mask, MaskMode, Project, Tempo,
 };
 use kinetik_shapes::{Brush, DrawOp, PaintStyle, affine_from_mat4, evaluate_shape};
 use kinetik_text::FontDb;
@@ -173,7 +173,9 @@ fn build_comp(
         }
         let affine = base * affine_from_mat4(*matrix);
         let masked = layer.masks.iter().any(|m| m.mode != MaskMode::None);
-        let isolated = opacity < 1.0 || layer.blend != BlendMode::Normal || masked;
+        let sigma = blur_sigma(layer, local_t, tempo, affine);
+        let blurred = sigma.0 > 0.1 || sigma.1 > 0.1;
+        let isolated = opacity < 1.0 || layer.blend != BlendMode::Normal || masked || blurred;
         if isolated {
             scene.push_layer(
                 Fill::NonZero,
@@ -183,40 +185,212 @@ fn build_comp(
                 &bounds,
             );
         }
-        match &layer.kind {
-            LayerKind::Solid(solid) => {
-                let (w, h) = solid.size.unwrap_or(comp.size);
-                let rect = Rect::from_origin_size((0.0, 0.0), (f64::from(w), f64::from(h)));
-                scene.fill(
-                    Fill::NonZero,
-                    affine,
-                    to_peniko(solid.color, 1.0),
-                    None,
-                    &rect,
-                );
+        if blurred {
+            // Flou : le calque (masques compris) est rendu hors écran dans sa boîte élargie de
+            // 3σ, flouté sur le GPU, puis posé comme une image.
+            if let Some(off) = offscreen_layer(
+                project, comp, layer, t, local_t, ctx, affine, base, depth, sigma,
+            ) {
+                let at = Affine::translate((f64::from(off.x), f64::from(off.y)));
+                scene.draw_image(&off.image, at);
+                ctx.offscreen.push(off);
             }
-            LayerKind::Shape(shape) => {
-                for op in evaluate_shape(shape, local_t, tempo) {
-                    draw_op(scene, affine, &op);
-                }
+        } else {
+            draw_layer(project, comp, layer, local_t, scene, ctx, affine, depth);
+            if masked {
+                apply_masks(scene, &layer.masks, local_t, tempo, affine, base, &bounds);
             }
-            LayerKind::Text(text) => draw_text(scene, ctx, text, local_t, tempo, affine),
-            LayerKind::Comp(id) => {
-                if let Some(inner) = project.comps.get(id).filter(|_| depth < MAX_PRECOMP_DEPTH) {
-                    // Une précomposition est découpée à ses propres dimensions, comme dans AE.
-                    scene.push_clip_layer(Fill::NonZero, affine, &comp_rect(inner));
-                    build_comp(project, inner, local_t, scene, ctx, affine, depth + 1);
-                    scene.pop_layer();
-                }
-            }
-            _ => {}
-        }
-        if masked {
-            apply_masks(scene, &layer.masks, local_t, tempo, affine, base, &bounds);
         }
         if isolated {
             scene.pop_layer();
         }
+    }
+}
+
+/// Rendu hors écran d'un calque flouté : sa scène (repère de la zone), la zone en pixels de
+/// sortie et les écarts types du flou ; `image` est l'image que la scène principale dessine,
+/// remplacée par la texture floutée au moment du rendu.
+pub struct Offscreen {
+    pub scene: Scene,
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub sigma: (f64, f64),
+    pub image: peniko::ImageData,
+}
+
+impl std::fmt::Debug for Offscreen {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Offscreen")
+            .field("x", &self.x)
+            .field("y", &self.y)
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .field("sigma", &self.sigma)
+            .finish_non_exhaustive()
+    }
+}
+
+impl From<Scene> for Frame {
+    /// Scène seule, sans rendu hors écran.
+    fn from(scene: Scene) -> Self {
+        Self {
+            scene,
+            offscreen: Vec::new(),
+        }
+    }
+}
+
+impl std::fmt::Debug for Frame {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Frame")
+            .field("offscreen", &self.offscreen)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Écarts types (x, y) en pixels de sortie des flous gaussiens du calque : flous successifs
+/// combinés (σ² additifs), mis à l'échelle du calque.
+fn blur_sigma(layer: &Layer, t: f64, tempo: Option<&Tempo>, affine: Affine) -> (f64, f64) {
+    let c = affine.as_coeffs();
+    let scale = (c[0] * c[3] - c[1] * c[2]).abs().sqrt();
+    let (mut vx, mut vy) = (0.0, 0.0);
+    for e in &layer.effects {
+        let Effect::GaussianBlur {
+            blurriness,
+            dimensions,
+        } = e;
+        let sigma = kinetik_anim::value_at(blurriness, t, tempo).max(0.0)
+            * kinetik_core::effect::BLURRINESS_TO_SIGMA
+            * scale;
+        if !matches!(dimensions, BlurDimensions::Vertical) {
+            vx += sigma * sigma;
+        }
+        if !matches!(dimensions, BlurDimensions::Horizontal) {
+            vy += sigma * sigma;
+        }
+    }
+    (f64::sqrt(vx), f64::sqrt(vy))
+}
+
+/// Prépare le rendu hors écran d'un calque flouté ; `None` s'il est vide ou hors champ.
+#[allow(clippy::too_many_arguments, reason = "contexte de rendu d'une comp")]
+fn offscreen_layer(
+    project: &Project,
+    comp: &Composition,
+    layer: &Layer,
+    t: f64,
+    local_t: f64,
+    ctx: &mut TextCtx<'_>,
+    affine: Affine,
+    base: Affine,
+    depth: u32,
+    sigma: (f64, f64),
+) -> Option<Offscreen> {
+    let local = layer_bounds(project, comp, layer, t, ctx.fonts)?;
+    // Zone : boîte du calque en sortie, élargie de 3σ, limitée à la sortie élargie de 3σ (un
+    // contenu juste hors champ déborde dans l'image en se floutant).
+    let (mx, my) = (3.0 * sigma.0 + 2.0, 3.0 * sigma.1 + 2.0);
+    let zone = affine
+        .transform_rect_bbox(local)
+        .inflate(mx, my)
+        .intersect(ctx.out.inflate(mx, my));
+    if zone.width() < 1.0 || zone.height() < 1.0 {
+        return None;
+    }
+    let (x0, y0) = (zone.x0.floor(), zone.y0.floor());
+    let (width, height) = ((zone.x1.ceil() - x0) as u32, (zone.y1.ceil() - y0) as u32);
+    let shift = Affine::translate((-x0, -y0));
+    let mut sub = Scene::new();
+    let tempo = comp.tempo.as_ref();
+    draw_layer(
+        project,
+        comp,
+        layer,
+        local_t,
+        &mut sub,
+        ctx,
+        shift * affine,
+        depth,
+    );
+    if layer.masks.iter().any(|m| m.mode != MaskMode::None) {
+        let bounds = shift * base;
+        apply_masks(
+            &mut sub,
+            &layer.masks,
+            local_t,
+            tempo,
+            shift * affine,
+            bounds,
+            &comp_rect(comp),
+        );
+    }
+    Some(Offscreen {
+        scene: sub,
+        x: x0 as i32,
+        y: y0 as i32,
+        width,
+        height,
+        sigma,
+        image: peniko::ImageData {
+            // Contenu vide : la texture floutée le remplace au rendu (`override_image`).
+            data: peniko::Blob::new(std::sync::Arc::new(Vec::<u8>::new())),
+            format: peniko::ImageFormat::Rgba8,
+            alpha_type: peniko::ImageAlphaType::Alpha,
+            width,
+            height,
+        },
+    })
+}
+
+/// Image d'une comp : scène principale et rendus hors écran à exécuter avant elle (dans
+/// l'ordre : un flou imbriqué précède celui qui le contient).
+pub struct Frame {
+    pub scene: Scene,
+    pub offscreen: Vec<Offscreen>,
+}
+
+/// Contenu d'un calque (sans opacité, masques ni effets).
+#[allow(clippy::too_many_arguments, reason = "contexte de rendu d'une comp")]
+fn draw_layer(
+    project: &Project,
+    comp: &Composition,
+    layer: &Layer,
+    local_t: f64,
+    scene: &mut Scene,
+    ctx: &mut TextCtx<'_>,
+    affine: Affine,
+    depth: u32,
+) {
+    let tempo = comp.tempo.as_ref();
+    match &layer.kind {
+        LayerKind::Solid(solid) => {
+            let (w, h) = solid.size.unwrap_or(comp.size);
+            let rect = Rect::from_origin_size((0.0, 0.0), (f64::from(w), f64::from(h)));
+            scene.fill(
+                Fill::NonZero,
+                affine,
+                to_peniko(solid.color, 1.0),
+                None,
+                &rect,
+            );
+        }
+        LayerKind::Shape(shape) => {
+            for op in evaluate_shape(shape, local_t, tempo) {
+                draw_op(scene, affine, &op);
+            }
+        }
+        LayerKind::Text(text) => draw_text(scene, ctx, text, local_t, tempo, affine),
+        LayerKind::Comp(id) => {
+            if let Some(inner) = project.comps.get(id).filter(|_| depth < MAX_PRECOMP_DEPTH) {
+                // Une précomposition est découpée à ses propres dimensions, comme dans AE.
+                scene.push_clip_layer(Fill::NonZero, affine, &comp_rect(inner));
+                build_comp(project, inner, local_t, scene, ctx, affine, depth + 1);
+                scene.pop_layer();
+            }
+        }
+        _ => {}
     }
 }
 
@@ -285,7 +459,7 @@ pub fn build_scene(
     t: f64,
     fonts: &mut FontDb,
     missing: &mut Vec<char>,
-) -> Scene {
+) -> Frame {
     let mut scene = Scene::new();
     scene.fill(
         Fill::NonZero,
@@ -294,9 +468,15 @@ pub fn build_scene(
         None,
         &comp_rect(comp),
     );
-    let mut ctx = TextCtx { fonts, missing };
+    let mut offscreen = Vec::new();
+    let mut ctx = TextCtx {
+        fonts,
+        missing,
+        offscreen: &mut offscreen,
+        out: comp_rect(comp),
+    };
     build_comp(project, comp, t, &mut scene, &mut ctx, Affine::IDENTITY, 0);
-    scene
+    Frame { scene, offscreen }
 }
 
 #[cfg(test)]
