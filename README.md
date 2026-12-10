@@ -7,6 +7,8 @@ temps, keyframes en beats, expressions liées au son.
 
 Cible principale : **Arch Linux** (Wayland et X11, rendu Vulkan).
 
+*Codé par Claude Code, sous la direction de ItzVyral.*
+
 ## Installation sur Arch Linux
 
 Prérequis : un pilote Vulkan (`vulkan-radeon`, `vulkan-intel` ou `nvidia-utils`) et `base-devel`.
@@ -160,5 +162,15 @@ L'organisation du code et les règles sont décrites dans `CLAUDE.md`, et l'avan
 `reference/` contient le moteur de la vidéo de référence NIGHT DANCER, qui sert de vérité
 terrain pour les timings et les easings.
 
-Licence : GPL-3.0-or-later. Les polices livrées sont sous SIL Open Font License 1.1
-(`assets/fonts/*/OFL.txt`).
+## Licence
+
+Copyright (c) 2026 ItzVyral.
+
+Kinetik est distribué sous la **PolyForm Noncommercial License 1.0.0** (`LICENSE.md`) : vous
+pouvez l'utiliser, l'étudier, le modifier et le partager, mais **pas à des fins commerciales**.
+Toute copie, modifiée ou non, doit garder la licence et la mention
+« Copyright (c) 2026 ItzVyral ». Le code source est public, mais ce n'est pas une licence
+« open source » au sens de l'OSI, qui exige d'autoriser l'usage commercial.
+
+Les composants tiers gardent leurs licences (`NOTICE`) : les polices livrées sont sous
+SIL Open Font License 1.1 (`assets/fonts/*/OFL.txt`).
