@@ -4,13 +4,17 @@
 mod actions;
 mod assistant;
 mod audio;
+mod context;
 pub mod export;
 mod frames;
 mod graph;
+mod learn;
+mod ops;
 mod panels;
 mod theme;
 mod timeline;
 mod viewer;
+mod workspace;
 
 pub use actions::Action;
 
@@ -18,7 +22,7 @@ use crate::doc::{Autosave, Document};
 use crate::edit;
 use crate::props::{self, KeyClip, PropId, TransformField};
 use eframe::egui;
-use egui_dock::{DockArea, DockState, NodeIndex, TabViewer};
+use egui_dock::{DockArea, DockState, TabViewer};
 use kinetik_core::{Color, LayerId, LayerKind, Marker, Project};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap};
@@ -34,6 +38,9 @@ pub enum Tab {
     Properties,
     Presets,
     History,
+    Preview,
+    Info,
+    Learn,
 }
 
 impl Tab {
@@ -45,6 +52,9 @@ impl Tab {
             Tab::Properties => "Propriétés",
             Tab::Presets => "Effets & presets",
             Tab::History => "Historique",
+            Tab::Preview => "Aperçu",
+            Tab::Info => "Info",
+            Tab::Learn => "Apprendre",
         }
     }
 }
@@ -85,6 +95,14 @@ pub struct State {
     pub gpu: Option<frames::Gpu>,
     renderer: Option<kinetik_render::Renderer>,
     frames: frames::FrameCache,
+    /// Fils de pré-rendu (créés à la première lecture).
+    prefetch: Option<frames::Prefetch>,
+    /// Instantané partagé du projet pour les fils de pré-rendu, par révision.
+    snapshot: Option<(u64, std::sync::Arc<Project>)>,
+    /// Résolution du viewer (`None` : automatique selon le zoom, comme AE).
+    pub resolution: Option<kinetik_render::Resolution>,
+    /// Pixels d'écran par pixel de comp (zoom du viewer × densité de l'écran).
+    pub view_zoom: f32,
     /// Boîtes des calques (repère calque) pour le viewer, avec leur clé (révision, image).
     bounds: (Option<(u64, i64)>, Vec<Option<kinetik_render::kurbo::Rect>>),
     pub music: Option<audio::Music>,
@@ -96,6 +114,12 @@ pub struct State {
     pub comp_settings: bool,
     /// Assistant paroles → animation (ouvert si présent).
     pub assistant: Option<assistant::Form>,
+    /// « Mots sur le tempo » (ouvert si présent).
+    pub words: Option<learn::WordsForm>,
+    /// Calque en cours de renommage (Entrée) et nom saisi.
+    pub rename: Option<(usize, String)>,
+    /// Espace de travail demandé (appliqué par l'application, qui possède la disposition).
+    workspace: Option<workspace::Workspace>,
     status: Option<(String, Instant)>,
     /// File d'attente de rendu (Ctrl+M).
     pub queue: export::RenderQueue,
@@ -178,6 +202,10 @@ impl State {
             gpu,
             renderer,
             frames: frames::FrameCache::new(1 << 30),
+            prefetch: None,
+            snapshot: None,
+            resolution: None,
+            view_zoom: 1.0,
             bounds: (None, Vec::new()),
             music: None,
             viewer: viewer::ViewerState::default(),
@@ -187,6 +215,9 @@ impl State {
             palette: None,
             comp_settings: false,
             assistant: None,
+            words: None,
+            rename: None,
+            workspace: None,
             status: None,
             queue: export::RenderQueue::default(),
             autosave: Autosave::new(Autosave::default_dir()),
@@ -218,6 +249,8 @@ impl State {
         ) {
             r.set_project_dir(dir);
         }
+        self.prefetch = None;
+        self.snapshot = None;
         self.time = 0.0;
         self.playing = false;
         self.work_area = None;
@@ -363,8 +396,27 @@ impl State {
         self.doc.selection.first_layer()
     }
 
-    /// Rend (ou reprend du cache) l'image courante pour le viewer.
+    /// Résolution effective du viewer : choisie, ou automatique (AE : la résolution suit le
+    /// grossissement ; à 50 % ou moins, une image en demi-résolution a autant de pixels que
+    /// l'écran).
+    pub fn effective_resolution(&self) -> kinetik_render::Resolution {
+        use kinetik_render::Resolution;
+        self.resolution.unwrap_or_else(|| {
+            let d = (1.0 / self.view_zoom.max(0.01) + 1e-3).floor();
+            match d as u32 {
+                0 | 1 => Resolution::Full,
+                2 => Resolution::Half,
+                3 => Resolution::Third,
+                _ => Resolution::Quarter,
+            }
+        })
+    }
+
+    /// Rend (ou reprend du cache) l'image courante pour le viewer. Pendant la lecture, les fils
+    /// de pré-rendu préparent les images suivantes ; si l'image n'est pas prête mais en cours,
+    /// la précédente reste affichée (l'audio fait foi, la lecture ne bloque pas).
     pub fn viewer_texture(&mut self) -> Result<(egui::TextureId, (u32, u32)), String> {
+        let scale = self.effective_resolution().scale();
         let (Some(gpu), Some(renderer)) = (self.gpu.as_ref(), self.renderer.as_mut()) else {
             return Err("GPU indisponible".into());
         };
@@ -378,18 +430,76 @@ impl State {
         let key = frames::CacheKey {
             revision: self.doc.revision,
             comp: self.doc.comp_id.clone(),
-            size,
+            size: kinetik_render::scaled_size(size, scale),
+            scale,
             preview,
         };
         let frame = fps.time_to_frame(time);
         let t = fps.frame_to_time(frame);
+        let prefetching = self.playing && preview == 0;
+        if let Some(pf) = self.prefetch.as_mut() {
+            pf.collect(gpu, &mut self.frames);
+        }
+        if prefetching
+            && !self.frames.contains(&key, frame)
+            && self
+                .prefetch
+                .as_ref()
+                .is_some_and(|p| p.is_in_flight(frame))
+            && let Some(id) = self.frames.nearest_before(&key, frame)
+        {
+            self.schedule_prefetch(&key, frame);
+            return Ok((id, size));
+        }
         let before = self.frames.renders;
         let start = Instant::now();
         let id = self.frames.frame(gpu, renderer, project, &key, frame, t)?;
         if self.frames.renders != before {
             self.perf.rendered(start.elapsed().as_secs_f64());
         }
+        if prefetching {
+            self.schedule_prefetch(&key, frame);
+        }
         Ok((id, size))
+    }
+
+    /// Demande aux fils de pré-rendu les images qui suivent `frame` dans la zone lue (en
+    /// boucle), comme la RAM preview d'AE.
+    fn schedule_prefetch(&mut self, key: &frames::CacheKey, frame: i64) {
+        let fps = self.fps();
+        let (a, b) = self.work_range();
+        let (Some(gpu), Some(renderer)) = (self.gpu.as_ref(), self.renderer.as_ref()) else {
+            return;
+        };
+        let prefetch = self.prefetch.get_or_insert_with(|| {
+            let workers = kinetik_render::parallel::default_threads()
+                .saturating_sub(1)
+                .clamp(1, 6);
+            frames::Prefetch::new(renderer, &gpu.device, workers)
+        });
+        if prefetch.workers() == 0 {
+            return;
+        }
+        let revision = self.doc.revision;
+        let project = match &self.snapshot {
+            Some((r, p)) if *r == revision => std::sync::Arc::clone(p),
+            _ => {
+                let p = std::sync::Arc::new(self.doc.project.clone());
+                self.snapshot = Some((revision, std::sync::Arc::clone(&p)));
+                p
+            }
+        };
+        let (fa, fb) = (
+            fps.time_to_frame(a),
+            fps.time_to_frame(b).max(fps.time_to_frame(a) + 1),
+        );
+        let span = fb - fa;
+        let ahead = (prefetch.workers() as i64 * 6).min(span);
+        let frames = (1..=ahead).map(|k| {
+            let f = fa + (frame + k - fa).rem_euclid(span);
+            (f, fps.frame_to_time(f))
+        });
+        prefetch.request(&self.frames, key, &project, frames);
     }
 
     /// Boîtes des calques à l'instant courant (repère de chaque calque).
@@ -541,21 +651,13 @@ fn layout_path() -> Option<PathBuf> {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
-    Some(base.join("kinetik").join("espace-de-travail.ron"))
+    // Nom changé avec les espaces de travail façon AE : l'ancienne disposition est ignorée.
+    Some(base.join("kinetik").join("disposition.ron"))
 }
 
-/// Disposition par défaut : Projet | Composition | Propriétés, Timeline en bas.
+/// Disposition par défaut (espace de travail « Par défaut » d'AE).
 pub fn default_layout() -> DockState<Tab> {
-    let mut dock = DockState::new(vec![Tab::Viewer]);
-    let surface = dock.main_surface_mut();
-    let [top, _] = surface.split_below(NodeIndex::root(), 0.58, vec![Tab::Timeline]);
-    let [viewer, _] = surface.split_left(top, 0.17, vec![Tab::Project]);
-    surface.split_right(
-        viewer,
-        0.76,
-        vec![Tab::Properties, Tab::Presets, Tab::History],
-    );
-    dock
+    workspace::Workspace::Default.layout()
 }
 
 impl KinetikApp {
@@ -630,6 +732,9 @@ impl TabViewer for Panels<'_> {
             Tab::Properties => panels::properties(ui, self.state),
             Tab::Presets => panels::presets(ui, self.state),
             Tab::History => panels::history(ui, self.state),
+            Tab::Preview => workspace::preview(ui, self.state),
+            Tab::Info => workspace::info(ui, self.state),
+            Tab::Learn => learn::panel(ui, self.state),
         }
     }
 
@@ -670,7 +775,11 @@ impl eframe::App for KinetikApp {
         }
         s.keyboard(&ctx);
 
+        if let Some(w) = s.workspace.take() {
+            self.dock = w.layout();
+        }
         egui::Panel::top("menus").show(ui, |ui| menus(ui, s, &mut self.dock));
+        egui::Panel::top("outils").show(ui, |ui| tools_row(ui, s, &mut self.dock));
         egui::Panel::bottom("statut").show(ui, |ui| status_bar(ui, s));
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
@@ -681,6 +790,8 @@ impl eframe::App for KinetikApp {
             });
         panels::windows(&ctx, s);
         assistant::window(&ctx, s);
+        learn::words_window(&ctx, s);
+        context::rename_window(&ctx, s);
         export::window(&ctx, s);
         palette_window(&ctx, s);
         while let Some(a) = (!s.pending.is_empty()).then(|| s.pending.remove(0)) {
@@ -759,6 +870,9 @@ fn menus(ui: &mut egui::Ui, s: &mut State, dock: &mut DockState<Tab>) {
                 menu_item(ui, s, a);
             }
             ui.separator();
+            menu_item(ui, s, Action::SelectAll);
+            menu_item(ui, s, Action::DeselectAll);
+            ui.separator();
             menu_item(ui, s, Action::Palette);
         });
         ui.menu_button("Composition", |ui| {
@@ -777,6 +891,30 @@ fn menus(ui: &mut egui::Ui, s: &mut State, dock: &mut DockState<Tab>) {
                 menu_item(ui, s, a);
             }
             ui.separator();
+            ui.separator();
+            menu_item(ui, s, Action::Rename);
+            ui.menu_button("Transformer", |ui| {
+                for a in [
+                    Action::CenterLayer,
+                    Action::CenterAnchor,
+                    Action::FitToComp,
+                    Action::ResetTransform,
+                ] {
+                    menu_item(ui, s, a);
+                }
+            });
+            ui.menu_button("Commutateurs", |ui| {
+                for a in [
+                    Action::ToggleVisible,
+                    Action::ToggleSolo,
+                    Action::ToggleLock,
+                    Action::ToggleMotionBlur,
+                    Action::Toggle3D,
+                ] {
+                    menu_item(ui, s, a);
+                }
+            });
+            ui.separator();
             for a in [
                 Action::TrimIn,
                 Action::TrimOut,
@@ -791,7 +929,20 @@ fn menus(ui: &mut egui::Ui, s: &mut State, dock: &mut DockState<Tab>) {
                 Action::EasyEase,
                 Action::EaseIn,
                 Action::EaseOut,
+                Action::LinearKeys,
+                Action::HoldKeys,
                 Action::ToggleGraph,
+            ] {
+                menu_item(ui, s, a);
+            }
+            ui.separator();
+            ui.label(egui::RichText::new("Rythme").weak());
+            for a in [
+                Action::WordsOnBeats,
+                Action::SequenceBeats,
+                Action::SnapToBeat,
+                Action::PulseBeat,
+                Action::PulseBass,
             ] {
                 menu_item(ui, s, a);
             }
@@ -802,15 +953,45 @@ fn menus(ui: &mut egui::Ui, s: &mut State, dock: &mut DockState<Tab>) {
                 Action::SafeZones,
                 Action::Snapping,
                 Action::ShowWaveform,
+                Action::TransparencyGrid,
             ] {
                 menu_item(ui, s, a);
             }
+            ui.menu_button("Résolution", |ui| {
+                for a in [
+                    Action::ResAuto,
+                    Action::ResFull,
+                    Action::ResHalf,
+                    Action::ResThird,
+                    Action::ResQuarter,
+                ] {
+                    menu_item(ui, s, a);
+                }
+            });
             ui.separator();
+            ui.menu_button("Espace de travail", |ui| {
+                for a in [
+                    Action::WorkspaceDefault,
+                    Action::WorkspaceAnimation,
+                    Action::WorkspaceLearn,
+                    Action::WorkspaceMinimal,
+                ] {
+                    menu_item(ui, s, a);
+                }
+            });
             if ui.button("Réinitialiser l'espace de travail").clicked() {
                 *dock = default_layout();
                 ui.close();
             }
-            for tab in [Tab::Project, Tab::Properties, Tab::Presets, Tab::History] {
+            for tab in [
+                Tab::Project,
+                Tab::Properties,
+                Tab::Presets,
+                Tab::History,
+                Tab::Preview,
+                Tab::Info,
+                Tab::Learn,
+            ] {
                 if dock.find_tab(&tab).is_none()
                     && ui.button(format!("Afficher {}", tab.title())).clicked()
                 {
@@ -818,6 +999,21 @@ fn menus(ui: &mut egui::Ui, s: &mut State, dock: &mut DockState<Tab>) {
                     ui.close();
                 }
             }
+        });
+    });
+}
+
+/// Barre d'outils d'AE : outils à gauche, magnétisme, espaces de travail à droite.
+fn tools_row(ui: &mut egui::Ui, s: &mut State, dock: &mut DockState<Tab>) {
+    ui.horizontal(|ui| {
+        viewer::tools_bar(ui, s);
+        ui.separator();
+        ui.toggle_value(&mut s.snapping, "📌 Magnétisme")
+            .on_hover_text(
+                "Aligne keyframes et calques sur les temps, images et marqueurs (Ctrl+Maj+;)",
+            );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            workspace::workspaces(ui, dock);
         });
     });
 }
@@ -1210,14 +1406,50 @@ impl State {
             .add_filter("Projet Kinetik", &["kinetik"])
             .pick_file()
         {
-            match Document::open(&p) {
-                Ok(d) => {
-                    self.doc = d;
-                    self.document_loaded();
-                }
-                Err(e) => self.set_status(e.to_string()),
-            }
+            self.open_path(&p);
         }
+    }
+
+    /// Ouvre un projet.
+    pub fn open_path(&mut self, p: &Path) {
+        match Document::open(p) {
+            Ok(d) => {
+                self.doc = d;
+                self.document_loaded();
+            }
+            Err(e) => self.set_status(e.to_string()),
+        }
+    }
+
+    /// Affiche la composition `id` dans le viewer et la timeline.
+    pub fn open_comp(&mut self, id: &str) {
+        if self.doc.comp_id != id && self.doc.project.comps.contains_key(id) {
+            self.doc.comp_id = id.to_owned();
+            self.doc.selection.clear();
+            self.load_music();
+        }
+    }
+
+    /// Nouvelle composition (réglages par défaut), ouverte avec ses réglages.
+    pub fn new_comp(&mut self) {
+        let mut n = self.doc.project.comps.len() + 1;
+        while self.doc.project.comps.contains_key(&format!("comp{n}")) {
+            n += 1;
+        }
+        let id = format!("comp{n}");
+        self.doc.edit_project("Nouvelle composition", |p| {
+            let mut c = crate::doc::default_comp();
+            c.name = format!("Comp {n}");
+            p.comps.insert(id.clone(), c);
+        });
+        self.doc.comp_id = id;
+        self.doc.selection.clear();
+        self.comp_settings = true;
+    }
+
+    /// Fils de pré-rendu actifs (0 avant la première lecture).
+    pub fn prefetch_workers(&self) -> usize {
+        self.prefetch.as_ref().map_or(0, frames::Prefetch::workers)
     }
 
     fn save(&mut self, ask: bool) {
@@ -1477,6 +1709,47 @@ impl State {
                 self.set_status(msg);
             }
             Action::FitViewer => self.viewer.fit(),
+            Action::Rename => {
+                if let Some(&i) = sel.first()
+                    && let Some(l) = self.doc.comp().and_then(|c| c.layers.get(i))
+                {
+                    self.rename = Some((i, l.name.clone()));
+                }
+            }
+            Action::SelectAll => {
+                let n = self.doc.comp().map_or(0, |c| c.layers.len());
+                self.doc.selection.layers = (0..n).collect();
+            }
+            Action::DeselectAll => self.doc.selection.clear(),
+            Action::CenterLayer => self.center_layers(),
+            Action::CenterAnchor => self.center_anchor(),
+            Action::FitToComp => self.fit_to_comp(),
+            Action::ResetTransform => self.reset_transform(),
+            Action::ToggleVisible => self.toggle_switch("Afficher / masquer", |s| &mut s.visible),
+            Action::ToggleSolo => self.toggle_switch("Solo", |s| &mut s.solo),
+            Action::ToggleLock => self.toggle_switch("Verrouiller", |s| &mut s.locked),
+            Action::ToggleMotionBlur => {
+                self.toggle_switch("Flou de mouvement", |s| &mut s.motion_blur);
+            }
+            Action::Toggle3D => self.toggle_switch("Calque 3D", |s| &mut s.three_d),
+            Action::HoldKeys => self.toggle_hold(),
+            Action::LinearKeys => self.linear_keys(),
+            Action::SequenceBeats => self.sequence_on_beats(1.0),
+            Action::SnapToBeat => self.snap_to_beat(),
+            Action::WordsOnBeats => self.words = Some(learn::WordsForm::default()),
+            Action::ResAuto => self.resolution = None,
+            Action::ResFull => self.resolution = Some(kinetik_render::Resolution::Full),
+            Action::ResHalf => self.resolution = Some(kinetik_render::Resolution::Half),
+            Action::ResThird => self.resolution = Some(kinetik_render::Resolution::Third),
+            Action::ResQuarter => self.resolution = Some(kinetik_render::Resolution::Quarter),
+            Action::TransparencyGrid => {
+                self.viewer.transparency_grid = !self.viewer.transparency_grid;
+            }
+            Action::ClearWorkArea => self.work_area = None,
+            Action::WorkspaceDefault => self.workspace = Some(workspace::Workspace::Default),
+            Action::WorkspaceAnimation => self.workspace = Some(workspace::Workspace::Animation),
+            Action::WorkspaceLearn => self.workspace = Some(workspace::Workspace::Learn),
+            Action::WorkspaceMinimal => self.workspace = Some(workspace::Workspace::Minimal),
         }
         ctx.request_repaint();
     }

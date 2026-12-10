@@ -18,6 +18,8 @@ pub struct ViewerState {
     /// Zoom (1 = 100 %) ; `None` : ajusté à la fenêtre.
     pub zoom: Option<f32>,
     pub pan: Vec2,
+    /// Damier sous les zones transparentes (bouton « grille de transparence » d'AE).
+    pub transparency_grid: bool,
     drag: Option<Drag>,
 }
 
@@ -79,13 +81,13 @@ impl View {
     }
 }
 
-fn apply(m: &DMat4, p: DVec2) -> DVec2 {
+pub(super) fn apply(m: &DMat4, p: DVec2) -> DVec2 {
     let v = m.transform_point3(DVec3::new(p.x, p.y, 0.0));
     DVec2::new(v.x, v.y)
 }
 
 /// Vecteur du repère comp vers le repère parent d'un calque (partie linéaire seulement).
-fn to_parent(comp: &Composition, world: &[DMat4], layer: &Layer, v: DVec2) -> DVec2 {
+pub(super) fn to_parent(comp: &Composition, world: &[DMat4], layer: &Layer, v: DVec2) -> DVec2 {
     let parent = layer
         .parent
         .and_then(|p| comp.layer_index(p))
@@ -100,7 +102,13 @@ fn to_parent(comp: &Composition, world: &[DMat4], layer: &Layer, v: DVec2) -> DV
 }
 
 /// Fixe une propriété du transform à `t` (keyframe si animée, comme AE).
-fn set_transform(c: &mut Composition, i: usize, f: TransformField, t: f64, value: &[f64]) {
+pub(super) fn set_transform(
+    c: &mut Composition,
+    i: usize,
+    f: TransformField,
+    t: f64,
+    value: &[f64],
+) {
     let tempo = c.tempo;
     if let Some(l) = c.layers.get_mut(i) {
         let local = l.local_time(t, tempo.as_ref());
@@ -110,7 +118,7 @@ fn set_transform(c: &mut Composition, i: usize, f: TransformField, t: f64, value
     }
 }
 
-fn transform_value(c: &Composition, i: usize, f: TransformField, t: f64) -> Vec<f64> {
+pub(super) fn transform_value(c: &Composition, i: usize, f: TransformField, t: f64) -> Vec<f64> {
     let tempo = c.tempo;
     c.layers
         .get(i)
@@ -150,9 +158,44 @@ fn editable_paths(
     out
 }
 
+/// Hauteur de la barre du bas du panneau Composition (AE).
+const FOOTER_H: f32 = 26.0;
+
 pub fn ui(ui: &mut egui::Ui, s: &mut State) {
-    toolbar(ui, s);
-    let (resp, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
+    let avail = ui.available_size();
+    let (resp, painter) = ui.allocate_painter(
+        Vec2::new(avail.x, (avail.y - FOOTER_H).max(40.0)),
+        Sense::click_and_drag(),
+    );
+    image_area(ui, s, &resp, &painter);
+    footer(ui, s);
+}
+
+/// Damier gris clair / gris moyen d'AE sous les zones transparentes.
+fn checkerboard(painter: &egui::Painter, r: Rect) {
+    painter.rect_filled(r, 0.0, Color32::from_gray(0xCC));
+    let cell = 10.0;
+    let clip = painter.with_clip_rect(r);
+    let (nx, ny) = (
+        (r.width() / cell).ceil() as i32,
+        (r.height() / cell).ceil() as i32,
+    );
+    for j in 0..ny {
+        for i in (j % 2..nx).step_by(2) {
+            clip.rect_filled(
+                Rect::from_min_size(
+                    r.min + Vec2::new(i as f32 * cell, j as f32 * cell),
+                    Vec2::splat(cell),
+                ),
+                0.0,
+                Color32::from_gray(0x99),
+            );
+        }
+    }
+}
+
+fn image_area(ui: &mut egui::Ui, s: &mut State, resp: &egui::Response, painter: &egui::Painter) {
+    let resp = resp.clone();
     let rect = resp.rect;
     painter.rect_filled(rect, 0.0, Color32::from_rgb(0x2A, 0x2A, 0x2E));
     let Some(comp) = s.doc.comp().cloned() else {
@@ -175,8 +218,12 @@ pub fn ui(ui: &mut egui::Ui, s: &mut State) {
         zoom,
     };
     let comp_rect = Rect::from_min_size(view.origin, size * zoom);
+    s.view_zoom = zoom * ui.ctx().pixels_per_point();
 
-    // Image.
+    // Image (damier dessous si la comp a un fond transparent).
+    if s.viewer.transparency_grid {
+        checkerboard(painter, comp_rect.intersect(rect));
+    }
     let tex = s.viewer_texture();
     match tex {
         Ok((id, _)) => {
@@ -317,6 +364,21 @@ pub fn ui(ui: &mut egui::Ui, s: &mut State) {
         }
     }
 
+    // Clic droit : menu du calque sous le curseur, sinon de la composition.
+    if resp.secondary_clicked()
+        && let Some(p) = resp.interact_pointer_pos()
+    {
+        match hit_layer(&comp, &world, &bounds, t, view.to_comp(p)) {
+            Some(i) if !s.doc.selection.layers.contains(&i) => s.doc.selection.only_layer(i),
+            Some(_) => {}
+            None => s.doc.selection.clear(),
+        }
+    }
+    resp.context_menu(|ui| match s.selected_layer() {
+        Some(i) => super::context::layer_menu(ui, s, i),
+        None => super::context::comp_menu(ui, s),
+    });
+
     let pointer = resp.interact_pointer_pos();
     let middle = ui.input(|i| i.pointer.middle_down());
     if resp.drag_started() {
@@ -376,52 +438,120 @@ pub fn ui(ui: &mut egui::Ui, s: &mut State) {
     }
 }
 
-fn toolbar(ui: &mut egui::Ui, s: &mut State) {
-    ui.horizontal(|ui| {
-        for (tool, label, tip) in [
-            (Tool::Select, "⬉", "Sélection (V)"),
-            (Tool::Rotate, "⟲", "Rotation (W)"),
-            (Tool::Anchor, "⌖", "Point d'ancrage (Y)"),
-            (Tool::Hand, "✋", "Main (H)"),
-            (Tool::Pen, "✒", "Plume (G)"),
-            (Tool::Text, "T", "Texte (Ctrl+T)"),
-            (Tool::Rect, "◻", "Rectangle (Q)"),
-            (Tool::Ellipse, "○", "Ellipse (Q)"),
-        ] {
-            if ui
-                .selectable_label(s.tool == tool, label)
-                .on_hover_text(tip)
-                .clicked()
-            {
-                s.tool = tool;
-            }
+/// Barre d'outils d'AE (en haut de la fenêtre) : sélection, main, rotation, ancrage, formes,
+/// plume, texte.
+pub fn tools_bar(ui: &mut egui::Ui, s: &mut State) {
+    for (tool, label, tip) in [
+        (Tool::Select, "⬉", "Outil Sélection (V)"),
+        (Tool::Hand, "✋", "Outil Main (H)"),
+        (Tool::Rotate, "⟲", "Outil Rotation (W)"),
+        (
+            Tool::Anchor,
+            "⌖",
+            "Outil Déplacer l'arrière-plan / point d'ancrage (Y)",
+        ),
+        (Tool::Rect, "◻", "Outil Rectangle (Q)"),
+        (Tool::Ellipse, "○", "Outil Ellipse (Q)"),
+        (Tool::Pen, "✒", "Outil Plume (G)"),
+        (Tool::Text, "T", "Outil Texte horizontal (Ctrl+T)"),
+    ] {
+        let b = egui::Button::selectable(s.tool == tool, egui::RichText::new(label).size(15.0))
+            .min_size(Vec2::new(28.0, 24.0));
+        if ui.add(b).on_hover_text(tip).clicked() {
+            s.tool = tool;
         }
-        ui.separator();
-        let zoom_label = s
-            .viewer
-            .zoom
-            .map_or_else(|| "Ajusté".to_owned(), |z| format!("{:.0} %", z * 100.0));
+    }
+}
+
+/// Libellés de zoom du viewer (AE).
+const ZOOMS: [f32; 8] = [0.125, 0.25, 0.333, 0.5, 1.0, 2.0, 4.0, 8.0];
+
+/// Barre du bas du panneau Composition (AE) : grossissement, résolution, grilles, temps.
+fn footer(ui: &mut egui::Ui, s: &mut State) {
+    use kinetik_render::Resolution;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let zoom_label = s.viewer.zoom.map_or_else(
+            || {
+                format!(
+                    "Ajusté ({:.0} %)",
+                    s.view_zoom / ui.ctx().pixels_per_point() * 100.0
+                )
+            },
+            |z| format!("{:.1} %", z * 100.0).replace(".0 %", " %"),
+        );
         egui::ComboBox::from_id_salt("zoom")
             .selected_text(zoom_label)
-            .width(80.0)
+            .width(96.0)
             .show_ui(ui, |ui| {
                 if ui
-                    .selectable_label(s.viewer.zoom.is_none(), "Ajusté")
+                    .selectable_label(s.viewer.zoom.is_none(), "Ajuster (Maj+/)")
                     .clicked()
                 {
                     s.viewer.fit();
                 }
-                for z in [0.25, 0.5, 1.0, 2.0] {
+                for z in ZOOMS {
+                    let text = format!("{:.1} %", z * 100.0).replace(".0 %", " %");
                     if ui
-                        .selectable_label(s.viewer.zoom == Some(z), format!("{:.0} %", z * 100.0))
+                        .selectable_label(s.viewer.zoom == Some(z), text)
                         .clicked()
                     {
                         s.viewer.zoom = Some(z);
                         s.viewer.pan = Vec2::ZERO;
                     }
                 }
-            });
-        ui.toggle_value(&mut s.safe_zones, "Zones de sécurité");
+            })
+            .response
+            .on_hover_text("Grossissement (molette pour zoomer)");
+        let effective = s.effective_resolution();
+        let res_label = match s.resolution {
+            None => format!("Auto ({})", effective.label()),
+            Some(r) => r.label().to_owned(),
+        };
+        egui::ComboBox::from_id_salt("resolution")
+            .selected_text(res_label)
+            .width(104.0)
+            .show_ui(ui, |ui| {
+                if ui
+                    .selectable_label(s.resolution.is_none(), "Auto")
+                    .on_hover_text("Suit le grossissement : à 50 %, rendu en Demie")
+                    .clicked()
+                {
+                    s.resolution = None;
+                }
+                for r in Resolution::ALL {
+                    let text = match r {
+                        Resolution::Full => "Intégrale",
+                        Resolution::Half => "Demie (1/2)",
+                        Resolution::Third => "Tiers (1/3)",
+                        Resolution::Quarter => "Quart (1/4)",
+                    };
+                    if ui.selectable_label(s.resolution == Some(r), text).clicked() {
+                        s.resolution = Some(r);
+                    }
+                }
+            })
+            .response
+            .on_hover_text(
+                "Résolution de l'aperçu : moins de pixels à calculer, lecture plus fluide \
+                 (l'export reste en pleine résolution)",
+            );
+        if let Some(c) = s.doc.comp() {
+            let (w, h) = kinetik_render::scaled_size(c.size, effective.scale());
+            ui.weak(format!("{w}×{h}"));
+        }
+        ui.separator();
+        ui.toggle_value(&mut s.viewer.transparency_grid, "🏁")
+            .on_hover_text("Grille de transparence");
+        ui.toggle_value(&mut s.safe_zones, "⛶ Zones")
+            .on_hover_text("Zones de sécurité (')");
+        ui.separator();
+        let fps = s.fps();
+        ui.label(
+            egui::RichText::new(crate::ruler::timecode(s.time, fps))
+                .monospace()
+                .color(super::theme::PLAYHEAD),
+        );
         if let Some(r) = s.renderer.as_ref()
             && !r.missing_glyphs().is_empty()
         {
@@ -440,7 +570,7 @@ fn toolbar(ui: &mut egui::Ui, s: &mut State) {
 }
 
 /// Calque sous le point `cp` (le plus haut dans la pile).
-fn hit_layer(
+pub(super) fn hit_layer(
     comp: &Composition,
     world: &[DMat4],
     bounds: &[Option<kinetik_render::kurbo::Rect>],
