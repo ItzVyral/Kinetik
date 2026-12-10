@@ -1560,10 +1560,15 @@ fn draw_layer(
         LayerKind::Text(text) => draw_text(scene, ctx, text, local_t, tempo, affine),
         LayerKind::Comp(id) => {
             if let Some(inner) = project.comps.get(id).filter(|_| depth < MAX_PRECOMP_DEPTH) {
-                // Une précomposition est rendue à part (couche isolée : ses modes de fusion et
-                // ses Stencils n'atteignent pas la comp parente) et découpée à ses dimensions,
-                // comme dans AE.
-                scene.push_layer(PenikoBlend::default(), 1.0, affine, &comp_rect(inner));
+                // Une précomposition est découpée à ses dimensions et, si un de ses calques a un
+                // mode de fusion (Stencil compris), rendue à part comme dans AE : ses fusions
+                // n'atteignent pas la comp parente. Une couche isolée pleine image coûte de la
+                // mémoire à Vello : seulement si nécessaire.
+                if inner.layers.iter().any(|l| l.blend != BlendMode::Normal) {
+                    scene.push_layer(PenikoBlend::default(), 1.0, affine, &comp_rect(inner));
+                } else {
+                    scene.push_clip_layer(affine, &comp_rect(inner));
+                }
                 // Précomp : son contenu reçoit le décalage de motion blur du calque.
                 build_comp(
                     project,
