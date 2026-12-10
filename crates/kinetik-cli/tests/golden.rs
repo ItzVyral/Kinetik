@@ -189,6 +189,14 @@ fn blend_modes() {
     golden("blend-modes", "tests/golden/blend-modes.kinetik", 0.0);
 }
 
+/// Effets (`01-concepts-fondamentaux.md` §6) : Directional Blur, Drop Shadow, Fill, Tint,
+/// Gradient Ramp, Turbulent Displace, Linear et Radial Wipe, Echo, Glow (Gaussian Blur et Fractal
+/// Noise : goldens `blur` et `grain`).
+#[test]
+fn effects() {
+    golden("effects", "tests/golden/effects.kinetik", 0.5);
+}
+
 #[test]
 fn layers() {
     golden("layers", "tests/golden/layers.kinetik", 0.0);

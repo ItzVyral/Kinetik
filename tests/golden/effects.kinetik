@@ -1,0 +1,121 @@
+(
+  version: 1,
+  comps: {
+    "main": (
+      name: "Effets : Directional Blur, Drop Shadow, Fill, Tint, Gradient Ramp, Turbulent Displace, Wipes, Echo, Glow",
+      size: (640, 480),
+      fps: (30, 1),
+      duration: 1.0,
+      bg: "#EFEEF1",
+      layers: [
+        (
+          name: "Directional Blur 90°, 30 px",
+          kind: Shape((groups: [(items: [
+            Polystar(points: 5.0, outer_radius: 55.0, inner_radius: 24.0),
+            Fill(color: "#FF7300"),
+          ])])),
+          transform: (position: (90.0, 85.0)),
+          effects: [
+            DirectionalBlur(direction: 90.0, length: 30.0),
+          ],
+        ),
+        (
+          name: "Drop Shadow",
+          kind: Shape((groups: [(items: [
+            Rect(size: (100.0, 90.0)),
+            Fill(color: "#FF7300"),
+          ])])),
+          transform: (position: (250.0, 85.0)),
+          effects: [
+            DropShadow(distance: 12.0, softness: 16.0, opacity: 70.0),
+          ],
+        ),
+        (
+          name: "Fill bleu (alpha conservé)",
+          kind: Shape((groups: [(items: [
+            Polystar(points: 5.0, outer_radius: 55.0, inner_radius: 24.0),
+            Fill(color: "#FF7300"),
+          ])])),
+          transform: (position: (410.0, 85.0)),
+          effects: [
+            Fill(color: "#1236FF"),
+          ],
+        ),
+        (
+          name: "Tint noir → bleu",
+          kind: Shape((groups: [(items: [
+            Rect(size: (110.0, 100.0)),
+            GradientFill(start: (-55.0, 0.0), end: (55.0, 0.0), stops: [(0.0, "#000000"), (1.0, "#FFD20A")]),
+          ])])),
+          transform: (position: (560.0, 85.0)),
+          effects: [
+            Tint(white: "#1236FF"),
+          ],
+        ),
+        (
+          name: "Gradient Ramp (remplace, 25 % d'original)",
+          kind: Shape((groups: [(items: [
+            Rect(size: (120.0, 100.0)),
+            Fill(color: "#FF7300"),
+          ])])),
+          transform: (position: (90.0, 240.0)),
+          effects: [
+            GradientRamp(start: (-60.0, -50.0), start_color: "#111113", end: (60.0, 50.0), end_color: "#FF7300", blend: 25.0),
+          ],
+        ),
+        (
+          name: "Turbulent Displace",
+          kind: Shape((groups: [(items: [
+            Rect(size: (120.0, 12.0), position: (0.0, -30.0)),
+            Rect(size: (120.0, 12.0), position: (0.0, 0.0)),
+            Rect(size: (120.0, 12.0), position: (0.0, 30.0)),
+            Fill(color: "#111113"),
+          ])])),
+          transform: (position: (250.0, 240.0)),
+          effects: [
+            TurbulentDisplace(amount: 12.0, size: 40.0, complexity: 2.0, seed: 4),
+          ],
+        ),
+        (
+          name: "Linear Wipe 40 %, 45°, adouci 20 px",
+          kind: Shape((groups: [(items: [
+            Rect(size: (120.0, 100.0)),
+            Fill(color: "#1236FF"),
+          ])])),
+          transform: (position: (410.0, 240.0)),
+          effects: [
+            LinearWipe(completion: 40.0, angle: 45.0, feather: 20.0),
+          ],
+        ),
+        (
+          name: "Radial Wipe 60 %, adouci 10°",
+          kind: Shape((groups: [(items: [
+            Ellipse(size: (110.0, 110.0)),
+            Fill(color: "#FF7300"),
+          ])])),
+          transform: (position: (560.0, 240.0)),
+          effects: [
+            RadialWipe(completion: 60.0, center: (0.0, 0.0), feather: 10.0),
+          ],
+        ),
+        (
+          name: "Echo : 4 échos, decay 0,6, en arrière",
+          kind: Shape((groups: [(items: [Ellipse(size: (36.0, 36.0)), Fill(color: "#1236FF")])])),
+          transform: (position: Animated([(t: 0.0, v: (40.0, 400.0)), (t: 1.0, v: (440.0, 400.0))])),
+          effects: [Echo(time: -0.05, count: 4.0, decay: 0.6, operator: CompositeInBack)],
+        ),
+        (
+          name: "Glow (seuil 50 %, rayon 24)",
+          kind: Text((text: "GLOW", font: "Dela Gothic One", size: 56.0, fill: "#FFE7C2")),
+          transform: (position: (470.0, 425.0)),
+          effects: [Glow(threshold: 50.0, radius: 24.0, intensity: 1.5)],
+        ),
+        (
+          name: "fond sombre du glow",
+          kind: Solid((color: "#111113", size: (190, 110))),
+          transform: (position: (450.0, 350.0)),
+        ),
+      ],
+    ),
+  },
+)
