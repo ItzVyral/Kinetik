@@ -7,8 +7,8 @@
 use glam::DVec2;
 use kinetik_anim::value_at;
 use kinetik_core::{
-    Animatable, Color, Ease, Keyframe, Layer, LayerKind, Property, ShapeGroup, ShapeItem, Tempo,
-    Transform,
+    Animatable, Color, Ease, Effect, Keyframe, Layer, LayerKind, Property, ShapeGroup, ShapeItem,
+    Tempo, Transform,
 };
 
 /// Propriété d'un transform (calque ou groupe de formes).
@@ -108,6 +108,193 @@ impl ShapeField {
     }
 }
 
+/// Paramètre animable d'un effet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum EffectField {
+    Blurriness,
+    Direction,
+    Length,
+    Threshold,
+    Radius,
+    Intensity,
+    Color,
+    Opacity,
+    Distance,
+    Softness,
+    Black,
+    White,
+    Amount,
+    Start,
+    StartColor,
+    End,
+    EndColor,
+    Blend,
+    Size,
+    Offset,
+    Complexity,
+    Evolution,
+    Time,
+    Count,
+    StartIntensity,
+    Decay,
+    Completion,
+    Angle,
+    Feather,
+    StartAngle,
+    Center,
+    Value,
+}
+
+impl EffectField {
+    pub fn label(self) -> &'static str {
+        use EffectField as F;
+        match self {
+            F::Blurriness => "Flou",
+            F::Direction => "Direction",
+            F::Length => "Longueur",
+            F::Threshold => "Seuil",
+            F::Radius => "Rayon",
+            F::Intensity => "Intensité",
+            F::Color => "Couleur",
+            F::Opacity => "Opacité",
+            F::Distance => "Distance",
+            F::Softness => "Adoucissement",
+            F::Black => "Noir vers",
+            F::White => "Blanc vers",
+            F::Amount => "Quantité",
+            F::Start => "Début",
+            F::StartColor => "Couleur de début",
+            F::End => "Fin",
+            F::EndColor => "Couleur de fin",
+            F::Blend => "Mélange avec l'original",
+            F::Size => "Taille",
+            F::Offset => "Décalage",
+            F::Complexity => "Complexité",
+            F::Evolution => "Évolution",
+            F::Time => "Délai",
+            F::Count => "Nombre d'échos",
+            F::StartIntensity => "Intensité de départ",
+            F::Decay => "Atténuation",
+            F::Completion => "Achèvement",
+            F::Angle => "Angle",
+            F::Feather => "Contour progressif",
+            F::StartAngle => "Angle de départ",
+            F::Center => "Centre",
+            F::Value => "Valeur",
+        }
+    }
+}
+
+/// Nom d'un effet (menus, timeline).
+pub fn effect_label(e: &Effect) -> String {
+    match e {
+        Effect::GaussianBlur { .. } => "Flou gaussien".into(),
+        Effect::Turbulence { .. } => "Turbulence (bruit)".into(),
+        Effect::DirectionalBlur { .. } => "Flou directionnel".into(),
+        Effect::Glow { .. } => "Lueur".into(),
+        Effect::DropShadow { .. } => "Ombre portée".into(),
+        Effect::Fill { .. } => "Remplir".into(),
+        Effect::Tint { .. } => "Teinte".into(),
+        Effect::GradientRamp { .. } => "Dégradé".into(),
+        Effect::TurbulentDisplace { .. } => "Déplacement turbulent".into(),
+        Effect::Echo { .. } => "Écho".into(),
+        Effect::LinearWipe { .. } => "Balayage linéaire".into(),
+        Effect::RadialWipe { .. } => "Balayage radial".into(),
+        Effect::SliderControl { name, .. } => format!("Glissière « {name} »"),
+        Effect::PointControl { name, .. } => format!("Point « {name} »"),
+        Effect::CheckboxControl { name, .. } => format!("Case « {name} »"),
+    }
+}
+
+/// Paramètres animables d'un effet, dans l'ordre d'AE.
+pub fn effect_fields(e: &Effect) -> &'static [EffectField] {
+    use EffectField as F;
+    match e {
+        Effect::GaussianBlur { .. } => &[F::Blurriness],
+        Effect::Turbulence { .. } => &[F::Offset],
+        Effect::DirectionalBlur { .. } => &[F::Direction, F::Length],
+        Effect::Glow { .. } => &[F::Threshold, F::Radius, F::Intensity],
+        Effect::DropShadow { .. } => {
+            &[F::Color, F::Opacity, F::Direction, F::Distance, F::Softness]
+        }
+        Effect::Fill { .. } => &[F::Color, F::Opacity],
+        Effect::Tint { .. } => &[F::Black, F::White, F::Amount],
+        Effect::GradientRamp { .. } => &[F::Start, F::StartColor, F::End, F::EndColor, F::Blend],
+        Effect::TurbulentDisplace { .. } => {
+            &[F::Amount, F::Size, F::Offset, F::Complexity, F::Evolution]
+        }
+        Effect::Echo { .. } => &[F::Time, F::Count, F::StartIntensity, F::Decay],
+        Effect::LinearWipe { .. } => &[F::Completion, F::Angle, F::Feather],
+        Effect::RadialWipe { .. } => &[F::Completion, F::StartAngle, F::Center, F::Feather],
+        Effect::SliderControl { .. } | Effect::PointControl { .. } => &[F::Value],
+        Effect::CheckboxControl { .. } => &[],
+    }
+}
+
+macro_rules! effect_field_impl {
+    ($e:expr, $f:expr, $($r:tt)*) => {{
+        use EffectField as F;
+        Some(match ($e, $f) {
+            (Effect::GaussianBlur { blurriness, .. }, F::Blurriness) => blurriness $($r)*,
+            (Effect::Turbulence { offset, .. }, F::Offset) => offset $($r)*,
+            (Effect::DirectionalBlur { direction, .. }, F::Direction) => direction $($r)*,
+            (Effect::DirectionalBlur { length, .. }, F::Length) => length $($r)*,
+            (Effect::Glow { threshold, .. }, F::Threshold) => threshold $($r)*,
+            (Effect::Glow { radius, .. }, F::Radius) => radius $($r)*,
+            (Effect::Glow { intensity, .. }, F::Intensity) => intensity $($r)*,
+            (Effect::DropShadow { color, .. } | Effect::Fill { color, .. }, F::Color) => {
+                color $($r)*
+            }
+            (Effect::DropShadow { opacity, .. } | Effect::Fill { opacity, .. }, F::Opacity) => {
+                opacity $($r)*
+            }
+            (Effect::DropShadow { direction, .. }, F::Direction) => direction $($r)*,
+            (Effect::DropShadow { distance, .. }, F::Distance) => distance $($r)*,
+            (Effect::DropShadow { softness, .. }, F::Softness) => softness $($r)*,
+            (Effect::Tint { black, .. }, F::Black) => black $($r)*,
+            (Effect::Tint { white, .. }, F::White) => white $($r)*,
+            (Effect::Tint { amount, .. } | Effect::TurbulentDisplace { amount, .. }, F::Amount) => {
+                amount $($r)*
+            }
+            (Effect::GradientRamp { start, .. }, F::Start) => start $($r)*,
+            (Effect::GradientRamp { start_color, .. }, F::StartColor) => start_color $($r)*,
+            (Effect::GradientRamp { end, .. }, F::End) => end $($r)*,
+            (Effect::GradientRamp { end_color, .. }, F::EndColor) => end_color $($r)*,
+            (Effect::GradientRamp { blend, .. }, F::Blend) => blend $($r)*,
+            (Effect::TurbulentDisplace { size, .. }, F::Size) => size $($r)*,
+            (Effect::TurbulentDisplace { offset, .. }, F::Offset) => offset $($r)*,
+            (Effect::TurbulentDisplace { complexity, .. }, F::Complexity) => complexity $($r)*,
+            (Effect::TurbulentDisplace { evolution, .. }, F::Evolution) => evolution $($r)*,
+            (Effect::Echo { time, .. }, F::Time) => time $($r)*,
+            (Effect::Echo { count, .. }, F::Count) => count $($r)*,
+            (Effect::Echo { start_intensity, .. }, F::StartIntensity) => start_intensity $($r)*,
+            (Effect::Echo { decay, .. }, F::Decay) => decay $($r)*,
+            (
+                Effect::LinearWipe { completion, .. } | Effect::RadialWipe { completion, .. },
+                F::Completion,
+            ) => completion $($r)*,
+            (Effect::LinearWipe { angle, .. }, F::Angle) => angle $($r)*,
+            (
+                Effect::LinearWipe { feather, .. } | Effect::RadialWipe { feather, .. },
+                F::Feather,
+            ) => feather $($r)*,
+            (Effect::RadialWipe { start_angle, .. }, F::StartAngle) => start_angle $($r)*,
+            (Effect::RadialWipe { center, .. }, F::Center) => center $($r)*,
+            (Effect::SliderControl { value, .. }, F::Value) => value $($r)*,
+            (Effect::PointControl { value, .. }, F::Value) => value $($r)*,
+            _ => return None,
+        })
+    }};
+}
+
+fn effect_field(e: &Effect, f: EffectField) -> Option<&dyn Animated> {
+    effect_field_impl!(e, f, as &dyn Animated)
+}
+
+fn effect_field_mut(e: &mut Effect, f: EffectField) -> Option<&mut dyn Animated> {
+    effect_field_impl!(e, f, as &mut dyn Animated)
+}
+
 /// Identifiant stable d'une propriété animable d'un calque.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum PropId {
@@ -120,6 +307,11 @@ pub enum PropId {
         path: Vec<usize>,
         field: ShapeField,
     },
+    /// Paramètre de l'effet `index` de la pile du calque.
+    Effect {
+        index: usize,
+        field: EffectField,
+    },
 }
 
 impl PropId {
@@ -130,6 +322,7 @@ impl PropId {
             PropId::TextTracking => "Approche",
             PropId::TextFill => "Couleur",
             PropId::Shape { field, .. } => field.label(),
+            PropId::Effect { field, .. } => field.label(),
         }
     }
 }
@@ -695,6 +888,7 @@ pub fn prop<'a>(layer: &'a Layer, id: &PropId) -> Option<&'a dyn Animated> {
                 _ => None,
             }
         }
+        (PropId::Effect { index, field }, _) => effect_field(layer.effects.get(*index)?, *field),
         _ => None,
     }
 }
@@ -714,6 +908,9 @@ pub fn prop_mut<'a>(layer: &'a mut Layer, id: &PropId) -> Option<&'a mut dyn Ani
                 (ShapeTargetMut::Item(item), f) => item_field_mut(item, *f),
                 _ => None,
             }
+        }
+        (PropId::Effect { index, field }, _) => {
+            effect_field_mut(layer.effects.get_mut(*index)?, *field)
         }
         _ => None,
     }
@@ -808,6 +1005,24 @@ pub fn rows(layer: &Layer) -> Vec<Row> {
             }
         }
         _ => {}
+    }
+    if !layer.effects.is_empty() {
+        out.push(Row::Header {
+            label: "Effets".into(),
+            depth: 0,
+        });
+        for (index, e) in layer.effects.iter().enumerate() {
+            out.push(Row::Header {
+                label: effect_label(e),
+                depth: 1,
+            });
+            for &field in effect_fields(e) {
+                out.push(Row::Prop {
+                    id: PropId::Effect { index, field },
+                    depth: 2,
+                });
+            }
+        }
     }
     out.push(Row::Header {
         label: "Transform".into(),
