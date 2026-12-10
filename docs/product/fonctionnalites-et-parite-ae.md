@@ -5,6 +5,7 @@ Légende : **v0.1** = MVP utilisable · **v0.2** = parité « typo cinétique »
 | Domaine | Fonctionnalité AE | Version Kinetik |
 |---|---|---|
 | Projet | Comps, précomps, dossiers, import médias | v0.1 (comps) / v0.2 (precomps) |
+| Projet | Calques métrage (vidéo, image) : rendu, transforms, effets | **fait** (2026-12-10) ; import dans l'interface : phase 12 |
 | Timeline | Calques, in/out, start, parent, switches, solo, verrou | v0.1 |
 | Timeline | Magnétisme sur la grille musicale, BPM auto, carte de structure | **v0.1** (différenciateur) |
 | Keyframes | Linear, Bézier, Hold, Easy Ease, influence/vitesse | v0.1 |
@@ -37,4 +38,7 @@ Légende : **v0.1** = MVP utilisable · **v0.2** = parité « typo cinétique »
 | Templates | Editorial Night + 4 autres, paroles → animation auto | v0.2 |
 | Divers | Annuler illimité, autosave, palette de commandes, raccourcis AE | v0.1 |
 | Divers | Plugins tiers (API) | v1.0+ |
-| — | Rotoscopie, tracking, Roto Brush, 3D réel (modèles) | — |
+| Rotoscopie | Détourage automatique, Roto Brush, tracking | phases 12 et 15 (n'étaient pas prévus) |
+| 3D | Modèles glTF, extrusion | phase 19 |
+
+Feuille de route au-delà de la parité (time remap, étalonnage, particules, synchro par frappes, montage automatique, templates d'edit, IA) : `PLAN.md`, phases 12 à 21.
