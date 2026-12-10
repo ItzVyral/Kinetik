@@ -76,7 +76,8 @@ fn kf<T: Clone>(keys: &[(f64, T, EasingFn)]) -> Property<T> {
     )
 }
 
-fn preset(template: &str, at: f64) -> Option<TextAnimator> {
+/// Preset d'un template (`{a}` remplacé par le départ en beats `at`).
+pub fn preset(template: &str, at: f64) -> Option<TextAnimator> {
     let src = template.replace("{a}", &format!("{at:?}"));
     ron::Options::default()
         .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
@@ -86,7 +87,7 @@ fn preset(template: &str, at: f64) -> Option<TextAnimator> {
 }
 
 /// Vrai si le texte est japonais (kana, kanji) : polices japonaises, découpe sans espaces.
-fn is_cjk(s: &str) -> bool {
+pub fn is_cjk(s: &str) -> bool {
     s.chars()
         .any(|c| matches!(c, '\u{3040}'..='\u{30FF}' | '\u{3400}'..='\u{9FFF}' | '\u{FF00}'..='\u{FFEF}'))
 }

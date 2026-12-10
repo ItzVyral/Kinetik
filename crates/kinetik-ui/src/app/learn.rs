@@ -20,6 +20,10 @@ pub struct WordsForm {
     pub color: [u8; 3],
     pub accent: bool,
     pub accent_color: [u8; 3],
+    /// Template (identifiant) : polices, couleurs et animations du template.
+    pub template: Option<&'static str>,
+    /// Avec un template : la composition prend aussi sa couleur de fond.
+    pub template_bg: bool,
 }
 
 impl Default for WordsForm {
@@ -33,6 +37,8 @@ impl Default for WordsForm {
             color: [0x11, 0x11, 0x13],
             accent: true,
             accent_color: [0xFF, 0x73, 0x00],
+            template: None,
+            template_bg: true,
         }
     }
 }
@@ -278,6 +284,35 @@ pub fn words_window(ctx: &egui::Context, s: &mut State) {
                     }
                 });
                 ui.end_row();
+                ui.label("Template");
+                let names = kinetik_templates::style::all();
+                egui::ComboBox::from_id_salt("template-mots")
+                    .selected_text(
+                        form.template
+                            .and_then(|id| names.iter().find(|st| st.id == id))
+                            .map_or("Aucun (réglages ci-dessous)", |st| st.name),
+                    )
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(
+                            &mut form.template,
+                            None,
+                            "Aucun (réglages ci-dessous)",
+                        );
+                        for st in &names {
+                            ui.selectable_value(&mut form.template, Some(st.id), st.name);
+                        }
+                    })
+                    .response
+                    .on_hover_text(
+                        "Polices, couleurs et animations d'un template : mot héros sur le \
+                         premier temps de chaque mesure, mots de soutien entre les deux",
+                    );
+                ui.end_row();
+                if form.template.is_some() {
+                    ui.label("");
+                    ui.checkbox(&mut form.template_bg, "fond de la composition aussi");
+                    ui.end_row();
+                }
                 ui.label("Style");
                 egui::ComboBox::from_id_salt("style-mots")
                     .selected_text(form.preset.map_or("Aucun", |i| PRESETS[i].0))
@@ -333,9 +368,18 @@ pub fn words_window(ctx: &egui::Context, s: &mut State) {
             size: form.size,
             color: rgb(form.color),
             accent: form.accent.then(|| rgb(form.accent_color)),
+            template: form.template,
         };
         let mut count = 0;
+        let bg = form
+            .template
+            .filter(|_| form.template_bg)
+            .and_then(kinetik_templates::style::find)
+            .and_then(|st| Color::from_hex(st.bg).ok());
         s.doc.edit("Mots sur le tempo", |c| {
+            if let Some(bg) = bg {
+                c.bg = bg;
+            }
             let layers = edit::words_on_beats(c, &opts);
             count = layers.len();
             for l in layers {

@@ -226,6 +226,10 @@ pub struct WordsOnBeats {
     pub color: Color,
     /// Couleur et taille ×1,25 des morceaux qui tombent sur le premier temps d'une mesure.
     pub accent: Option<Color>,
+    /// Template (`kinetik_templates::style`) : polices, encre, accent et animations du mot
+    /// héros (premier temps de la mesure) et des mots de soutien, à la place de `preset`,
+    /// `color` et `accent`.
+    pub template: Option<&'static str>,
 }
 
 /// Morceaux de texte de « Mots sur le tempo ».
@@ -254,15 +258,40 @@ pub fn words_on_beats(comp: &Composition, opts: &WordsOnBeats) -> Vec<Layer> {
         let (t0, t1) = (grid.beats_to_secs(b0), grid.beats_to_secs(b1));
         let mut l = text_layer(comp, &piece);
         let downbeat = (b0.rem_euclid(f64::from(grid.beats_per_bar.max(1)))).abs() < 1e-6;
+        let style = opts.template.and_then(kinetik_templates::style::find);
         if let LayerKind::Text(t) = &mut l.kind {
-            let accent = opts.accent.filter(|_| downbeat);
-            t.size = Property::Static(opts.size * if accent.is_some() { 1.25 } else { 1.0 });
-            t.fill = Some(Property::Static(accent.unwrap_or(opts.color)));
+            match &style {
+                Some(st) => {
+                    let font = if downbeat { st.hero } else { st.support };
+                    let jp = kinetik_templates::is_cjk(&piece);
+                    t.font = (if jp { font.jp } else { font.latin }).to_owned();
+                    t.weight = font.weight;
+                    let ink = if downbeat { st.accents[0] } else { st.ink };
+                    t.fill = Some(Property::Static(Color::from_hex(ink).unwrap_or(opts.color)));
+                    t.size = Property::Static(opts.size * if downbeat { 1.25 } else { 0.85 });
+                    let src = if downbeat {
+                        st.hero_preset
+                    } else {
+                        st.support_presets[k % 2]
+                    };
+                    if let Some(a) = kinetik_templates::preset(src, 0.0) {
+                        t.animators.push(a);
+                    }
+                }
+                None => {
+                    let accent = opts.accent.filter(|_| downbeat);
+                    t.size =
+                        Property::Static(opts.size * if accent.is_some() { 1.25 } else { 1.0 });
+                    t.fill = Some(Property::Static(accent.unwrap_or(opts.color)));
+                }
+            }
         }
         set_comp_time(&mut l.in_point, &mut l.in_beats, t0, tempo.as_ref());
         set_comp_time(&mut l.out_point, &mut l.out_beats, t1, tempo.as_ref());
         set_comp_time(&mut l.start, &mut l.start_beats, t0, tempo.as_ref());
-        if let Some(p) = opts.preset.and_then(|id| preset(id, 0.0, tempo.as_ref())) {
+        if style.is_none()
+            && let Some(p) = opts.preset.and_then(|id| preset(id, 0.0, tempo.as_ref()))
+        {
             apply_preset(&mut l, p);
         }
         out.push(l);
@@ -483,6 +512,7 @@ mod tests {
             size: 140.0,
             color: Color::WHITE,
             accent: Some(Color::from_srgb8(0xFF, 0x73, 0x00, 255)),
+            template: None,
         };
         let layers = words_on_beats(&c, &opts);
         // NIGHT, DANCER, 今夜, すべて ; le premier morceau est au fond.
@@ -508,6 +538,32 @@ mod tests {
         };
         assert_eq!(t.size, Property::Static(175.0));
         assert_eq!(split_text("a b\n\nc d", Split::Line), vec!["a b", "c d"]);
+
+        // Template : polices du mot héros (temps fort) et de soutien, japonais compris.
+        let styled = words_on_beats(
+            &c,
+            &WordsOnBeats {
+                template: Some("editorial-night"),
+                ..opts
+            },
+        );
+        let fonts: Vec<(String, usize)> = styled
+            .iter()
+            .rev()
+            .map(|l| match &l.kind {
+                LayerKind::Text(t) => (t.font.clone(), t.animators.len()),
+                _ => panic!(),
+            })
+            .collect();
+        assert_eq!(
+            fonts,
+            vec![
+                ("Bodoni Moda".to_owned(), 1),
+                ("Bodoni Moda".to_owned(), 1),
+                ("Shippori Mincho".to_owned(), 1),
+                ("Dela Gothic One".to_owned(), 1),
+            ]
+        );
     }
 
     #[test]
