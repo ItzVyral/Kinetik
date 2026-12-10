@@ -12,7 +12,7 @@ pkgrel=1
 pkgdesc="Typographie cinétique et motion design vectoriel, synchronisés à la musique"
 arch=('x86_64' 'aarch64')
 url="https://github.com/ItzVyral/Kinetik"
-license=('GPL-3.0-or-later' 'OFL-1.1')
+license=('PolyForm-Noncommercial-1.0.0' 'OFL-1.1')
 depends=(
   'alsa-lib'
   'ffmpeg'
@@ -110,4 +110,8 @@ package() {
   install -Dm644 -t "$pkgdir/usr/share/kinetik/examples" examples/*.kinetik
   install -Dm644 -t "$pkgdir/usr/share/kinetik/examples/presets" examples/presets/*.kinetik
   install -Dm644 README.md "$pkgdir/usr/share/doc/$_pkgname/README.md"
+
+  # Licence de Kinetik (non commerciale) et mentions obligatoires.
+  install -Dm644 LICENSE.md "$pkgdir/usr/share/licenses/$pkgname/LICENSE.md"
+  install -Dm644 NOTICE "$pkgdir/usr/share/licenses/$pkgname/NOTICE"
 }

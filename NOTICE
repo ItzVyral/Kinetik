@@ -1,0 +1,14 @@
+Kinetik
+Required Notice: Copyright (c) 2026 ItzVyral
+
+Kinetik est distribué sous la PolyForm Noncommercial License 1.0.0 (voir LICENSE.md) :
+usage non commercial uniquement. Toute copie, modifiée ou non, doit garder cette licence et la
+ligne « Required Notice: Copyright (c) 2026 ItzVyral » ci-dessus.
+
+Composants tiers, sous leurs propres licences (non concernés par la restriction ci-dessus) :
+- Polices de assets/fonts/ : SIL Open Font License 1.1 (fichiers OFL.txt dans chaque dossier).
+- Bibliothèques Rust (crates.io) : MIT, Apache-2.0, BSD, Zlib, Unicode et apparentées ;
+  symphonia (décodage audio) sous MPL-2.0, dont le code source est disponible sur
+  https://github.com/pdeljanov/Symphonia.
+- QuickJS (via rquickjs) : MIT.
+- ffmpeg n'est pas inclus : il est appelé comme programme externe.
