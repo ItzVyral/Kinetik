@@ -8,11 +8,28 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 
+[lib]
+path = "src/lib.rs"
+
 [[bin]]
 name = "kinetik"
 path = "src/main.rs"
 
 [dependencies]
+kinetik-core.workspace = true
+kinetik-anim.workspace = true
+kinetik-render.workspace = true
+kinetik-io.workspace = true
+kinetik-audio.workspace = true
+kinetik-export.workspace = true
+glam.workspace = true
+serde.workspace = true
+ron.workspace = true
+eframe.workspace = true
+# Polices d'icônes et d'emoji monochromes (boutons de la timeline et des outils).
+egui.workspace = true
+egui_dock.workspace = true
+rfd.workspace = true
 
 [lints]
 workspace = true

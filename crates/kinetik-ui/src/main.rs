@@ -1,8 +1,9 @@
-//! Application de bureau Kinetik (egui/eframe). Squelette : la fenêtre arrive en phase 5.
+//! Application de bureau Kinetik.
 
 fn main() {
-    println!(
-        "Kinetik {} — interface à venir (phase 5).",
-        env!("CARGO_PKG_VERSION")
-    );
+    let path = std::env::args_os().nth(1).map(std::path::PathBuf::from);
+    if let Err(e) = kinetik_ui::app::run(path) {
+        eprintln!("kinetik : {e}");
+        std::process::exit(1);
+    }
 }

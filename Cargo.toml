@@ -37,6 +37,11 @@ unicode-segmentation = "1"
 pollster = "1"
 png = "0.18"
 clap = { version = "4", features = ["derive"] }
+# Interface : même wgpu (30) que Vello.
+eframe = { version = "0.38", default-features = false, features = ["wgpu", "wayland", "x11", "default_fonts", "accesskit"] }
+egui = { version = "0.38", default-features = false, features = ["monochrome_emoji_fonts"] }
+egui_dock = { version = "0.23", features = ["serde"] }
+rfd = "0.18"
 
 [workspace.lints.rust]
 unsafe_code = "deny"
