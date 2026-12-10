@@ -7,7 +7,7 @@
 
 pkgname=kinetik-git
 _pkgname=kinetik
-pkgver=0.1.0.r0.g0000000
+pkgver=0.1.0.r188.ga171c88
 pkgrel=1
 pkgdesc="Typographie cinétique et motion design vectoriel, synchronisés à la musique"
 arch=('x86_64' 'aarch64')
@@ -56,6 +56,8 @@ build() {
   cd "$_pkgname"
   export RUSTUP_TOOLCHAIN=stable
   export CARGO_TARGET_DIR=target
+  # Chemins de compilation retirés des binaires (messages de panique).
+  export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$srcdir=/usr/src/$_pkgname"
   cargo build --frozen --release -p kinetik-ui -p kinetik-cli
 
   # Icônes PNG de l'application : version 32 px (traits épaissis) jusqu'à 48 px, puis 512.
@@ -72,6 +74,7 @@ check() {
   cd "$_pkgname"
   export RUSTUP_TOOLCHAIN=stable
   export CARGO_TARGET_DIR=target
+  export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$srcdir=/usr/src/$_pkgname"
   # Modèle et animation : purs (sans GPU ni son), donc vérifiables pendant la construction.
   cargo test --frozen --release -p kinetik-core -p kinetik-anim
 }
