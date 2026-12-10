@@ -20,5 +20,6 @@ pub use text::{
     evaluate_text, offset_char,
 };
 pub use transform::{
-    CameraView, EvaluatedTransform, active_camera, evaluate_transform, layer_matrix, world_matrices,
+    CameraView, EvaluatedTransform, TransformHook, active_camera, evaluate_transform, layer_matrix,
+    layer_transform, world_matrices, world_matrices_with,
 };

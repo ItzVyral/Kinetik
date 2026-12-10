@@ -97,11 +97,38 @@ pub fn evaluate_transform(
     }
 }
 
+/// Modification des transforms évalués : expressions (`kinetik-expr`), sans que cette crate
+/// dépende du moteur JavaScript.
+pub trait TransformHook {
+    /// Ajuste le transform du calque `layer` de `comp` au temps de comp `comp_t`.
+    fn adjust(&self, comp: &Composition, layer: usize, comp_t: f64, e: &mut EvaluatedTransform);
+}
+
+/// Transform évalué d'un calque de `comp` (expressions comprises si `hook`).
+pub fn layer_transform(
+    comp: &Composition,
+    layer: usize,
+    comp_t: f64,
+    hook: Option<&dyn TransformHook>,
+) -> EvaluatedTransform {
+    let tempo = comp.tempo.as_ref();
+    let l = &comp.layers[layer];
+    let mut e = evaluate_transform(&l.transform, l.local_time(comp_t, tempo), tempo);
+    if let Some(h) = hook.filter(|_| !l.expressions.is_empty()) {
+        h.adjust(comp, layer, comp_t, &mut e);
+    }
+    e
+}
+
 /// Matrice locale d'un calque au temps de comp `comp_t`. Une caméra n'a ni échelle ni point
 /// d'ancrage, et s'oriente vers son point d'intérêt s'il en a un.
 pub fn layer_matrix(layer: &Layer, comp_t: f64, tempo: Option<&Tempo>) -> DMat4 {
     let local_t = layer.local_time(comp_t, tempo);
     let e = evaluate_transform(&layer.transform, local_t, tempo);
+    matrix_of(layer, e, local_t, tempo)
+}
+
+fn matrix_of(layer: &Layer, e: EvaluatedTransform, local_t: f64, tempo: Option<&Tempo>) -> DMat4 {
     if let LayerKind::Camera(cam) = &layer.kind {
         return camera_matrix(cam, &e, local_t, tempo);
     }
@@ -201,6 +228,15 @@ enum Visit {
 /// Un parent introuvable, ou un parent qui fermerait un cycle, est ignoré : le calque est alors
 /// traité comme sans parent (jamais de panique ni de boucle infinie).
 pub fn world_matrices(comp: &Composition, comp_t: f64) -> Vec<DMat4> {
+    world_matrices_with(comp, comp_t, None)
+}
+
+/// Comme [`world_matrices`], expressions comprises (`hook`).
+pub fn world_matrices_with(
+    comp: &Composition,
+    comp_t: f64,
+    hook: Option<&dyn TransformHook>,
+) -> Vec<DMat4> {
     let tempo = comp.tempo.as_ref();
     let n = comp.layers.len();
     let mut out = vec![DMat4::IDENTITY; n];
@@ -226,7 +262,12 @@ pub fn world_matrices(comp: &Composition, comp_t: f64) -> Vec<DMat4> {
         }
         // Résolution des ancêtres vers le calque.
         while let Some(i) = chain.pop() {
-            let local = layer_matrix(&comp.layers[i], comp_t, tempo);
+            let l = &comp.layers[i];
+            let local_t = l.local_time(comp_t, tempo);
+            let local = match hook.filter(|_| !l.expressions.is_empty()) {
+                Some(_) => matrix_of(l, layer_transform(comp, i, comp_t, hook), local_t, tempo),
+                None => layer_matrix(l, comp_t, tempo),
+            };
             let parent = comp.layers[i].parent.and_then(|p| comp.layer_index(p));
             out[i] = match parent {
                 Some(p) if matches!(state[p], Visit::Done) => out[p] * local,
