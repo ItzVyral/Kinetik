@@ -38,6 +38,22 @@ Pour les boîtes de dialogue Ouvrir et Enregistrer, il faut `xdg-desktop-portal`
 
 ## Premiers pas
 
+### Vous débutez ?
+
+L'espace de travail **Apprendre** (**Maj+F12**, ou en haut à droite de la fenêtre) affiche un
+guide en 6 étapes : musique, tempo, texte, style, pulsation, export. Chaque étape a son
+bouton et se coche toute seule quand elle est faite. Le guide ouvre aussi l'exemple
+NIGHT DANCER.
+
+**Animation › Mots sur le tempo…** pose un texte mot par mot sur les temps de la musique, à
+partir de la tête de lecture. On choisit un mot par ½ temps, par temps, tous les 2 temps ou
+par mesure, puis le style (Kinetic hit, Pop, Rise…), la taille, la couleur et un accent sur le
+premier temps de chaque mesure.
+
+Le **clic droit** marche partout : sur un calque (animer le texte, rythme, centrer, parent,
+commutateurs…), sur une keyframe (Easy Ease, linéaire, maintenue), sur une propriété, sur le
+viewer, la règle temporelle et le panneau Projet.
+
 ### Une animation à partir de paroles (le plus rapide)
 
 1. **Fichier › Assistant paroles → animation** (Ctrl+Maj+L).
@@ -69,8 +85,24 @@ reste modifiable : chaque scène est une précomposition, qu'un clic ouvre dans 
 - **Ctrl+P** ouvre la palette de commandes, qui permet de retrouver toutes les actions.
 
 Les raccourcis sont ceux d'After Effects : Espace (lecture), P/S/R/T/A/U (propriétés), J/K
-(keyframe précédente/suivante), I/O, B/N, [ et ], Alt+[ et Alt+], Ctrl+D, Ctrl+Maj+D, Ctrl+K…
-La liste complète est dans `docs/after-effects/08-interface-et-raccourcis.md`.
+(keyframe précédente/suivante), I/O, B/N, [ et ], Alt+[ et Alt+], Ctrl+D, Ctrl+Maj+D, Ctrl+K,
+Entrée (renommer), Ctrl+Alt+Origine (centrer le point d'ancrage), Ctrl+Alt+F (ajuster à la
+comp), Ctrl+Alt+H (keyframe maintenue)… La liste complète est dans
+`docs/after-effects/08-interface-et-raccourcis.md`.
+
+### Lecture fluide
+
+- **Résolution de l'aperçu** (barre du bas du viewer, ou **Ctrl+J** intégrale, **Ctrl+Maj+J**
+  demie, **Ctrl+Alt+Maj+J** quart) : en **Auto**, elle suit le zoom comme dans AE. À 50 % ou
+  moins, l'image est calculée en demi-résolution sans perte visible. L'export reste en pleine
+  résolution.
+- **Pré-rendu sur plusieurs cœurs** : pendant la lecture, les images suivantes sont calculées
+  en parallèle sur le même GPU, jusqu'à 4 fils selon la mémoire libre. La barre verte de la
+  timeline montre les images prêtes. Les exports en profitent aussi. Le dessin lui-même tourne
+  déjà sur tous les cœurs du GPU (Vello) ; sur une scène chargée en flous et en effets, c'est
+  le GPU qui limite, et la résolution réduite est alors le vrai levier.
+  `KINETIK_RENDER_THREADS=2` fixe le nombre de fils, par exemple pour limiter le bruit des
+  ventilateurs.
 
 ### Exporter
 
@@ -102,6 +134,7 @@ kinetik-cli render projet.kinetik --alpha -o incrustation.mov     # ProRes 4444 
 kinetik-cli render projet.kinetik --depth 16 -o rendu/img_####.png
 kinetik-cli render projet.kinetik -o animation.json               # Lottie
 kinetik-cli render projet.kinetik --frame 2.5 -o image.png        # une image
+kinetik-cli render projet.kinetik --resolution half -o brouillon.mp4  # brouillon rapide
 kinetik-cli presets                                               # formats prédéfinis
 kinetik-cli assistant --lyrics paroles.txt --music morceau.mp3 -o montage.kinetik
 kinetik-cli info projet.kinetik
