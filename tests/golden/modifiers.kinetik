@@ -1,0 +1,189 @@
+(
+  version: 1,
+  comps: {
+    "main": (
+      name: "Modificateurs de formes : Repeater, Offset, Round Corners, Zig Zag, Pucker & Bloat, Twist, Wiggle, Merge",
+      size: (640, 360),
+      fps: (30, 1),
+      duration: 2.0,
+      bg: "#EFEEF1",
+      layers: [
+        (
+          name: "Repeater : 6 copies, opacité 100 → 20 %",
+          kind: Shape((
+            groups: [
+              (
+                items: [
+                  Rect(size: (18.0, 50.0), position: (9.0, 0.0)),
+                  Fill(color: "#FF7300"),
+                  Repeater(copies: 6.0, position: (26.0, 0.0), end_opacity: 20.0),
+                ],
+              ),
+            ],
+          )),
+          transform: (
+            position: (30.0, 60.0),
+          ),
+        ),
+        (
+          name: "Repeater : rotation 30° × 12 autour de l'ancrage",
+          kind: Shape((
+            groups: [
+              (
+                items: [
+                  Ellipse(size: (16.0, 40.0), position: (0.0, -30.0)),
+                  Fill(color: "#1236FF"),
+                  Repeater(copies: 12.0, position: (0.0, 0.0), rotation: 30.0, composite: Above),
+                ],
+              ),
+            ],
+          )),
+          transform: (
+            position: (320.0, 60.0),
+          ),
+        ),
+        (
+          name: "Offset Paths +8 (joint rond) sous l'étoile",
+          kind: Shape((
+            groups: [
+              (
+                items: [
+                  Polystar(points: 5.0, outer_radius: 44.0, inner_radius: 20.0),
+                  Fill(color: "#FF7300"),
+                ],
+              ),
+              (
+                items: [
+                  Polystar(points: 5.0, outer_radius: 44.0, inner_radius: 20.0),
+                  OffsetPaths(amount: 8.0, join: Round),
+                  Fill(color: "#111113"),
+                ],
+              ),
+            ],
+          )),
+          transform: (
+            position: (530.0, 70.0),
+          ),
+        ),
+        (
+          name: "Round Corners 18 px",
+          kind: Shape((
+            groups: [
+              (
+                items: [
+                  Rect(size: (100.0, 70.0)),
+                  RoundCorners(radius: 18.0),
+                  Stroke(color: "#111113", width: 4.0),
+                  Fill(color: "#F7B441"),
+                ],
+              ),
+            ],
+          )),
+          transform: (
+            position: (70.0, 190.0),
+          ),
+        ),
+        (
+          name: "Zig Zag : 6 dents, anguleux puis lisse",
+          kind: Shape((
+            groups: [
+              (
+                items: [
+                  Path(path: "M-70 0 L70 0"),
+                  ZigZag(size: 8.0, ridges: 6.0),
+                  Stroke(color: "#FF7300", width: 3.0),
+                ],
+              ),
+              (
+                items: [
+                  Path(path: "M-70 40 L70 40"),
+                  ZigZag(size: 8.0, ridges: 6.0, smooth: true),
+                  Stroke(color: "#1236FF", width: 3.0),
+                ],
+              ),
+            ],
+          )),
+          transform: (
+            position: (230.0, 160.0),
+          ),
+        ),
+        (
+          name: "Pucker −60 % et Bloat +60 %",
+          kind: Shape((
+            groups: [
+              (
+                items: [
+                  Polystar(kind: Polygon, points: 6.0, outer_radius: 36.0),
+                  PuckerBloat(amount: -60.0),
+                  Fill(color: "#FF7300"),
+                ],
+              ),
+              (
+                items: [
+                  Polystar(kind: Polygon, points: 6.0, outer_radius: 36.0, position: (90.0, 0.0)),
+                  PuckerBloat(amount: 60.0),
+                  Fill(color: "#1236FF"),
+                ],
+              ),
+            ],
+          )),
+          transform: (
+            position: (400.0, 190.0),
+          ),
+        ),
+        (
+          name: "Twist 180°",
+          kind: Shape((
+            groups: [
+              (
+                items: [
+                  Rect(size: (140.0, 22.0)),
+                  Twist(angle: 180.0),
+                  Fill(color: "#111113"),
+                ],
+              ),
+            ],
+          )),
+          transform: (
+            position: (90.0, 300.0),
+          ),
+        ),
+        (
+          name: "Wiggle Paths (graine 3)",
+          kind: Shape((
+            groups: [
+              (
+                items: [
+                  Ellipse(size: (90.0, 90.0)),
+                  WigglePaths(size: 6.0, detail: 4.0, seed: 3, smooth: true),
+                  Stroke(color: "#1236FF", width: 3.0),
+                ],
+              ),
+            ],
+          )),
+          transform: (
+            position: (300.0, 300.0),
+          ),
+        ),
+        (
+          name: "Merge Paths : soustraction",
+          kind: Shape((
+            groups: [
+              (
+                items: [
+                  Ellipse(size: (90.0, 90.0)),
+                  Ellipse(size: (60.0, 60.0), position: (25.0, -10.0)),
+                  MergePaths(mode: Subtract),
+                  Fill(color: "#FF7300"),
+                ],
+              ),
+            ],
+          )),
+          transform: (
+            position: (520.0, 300.0),
+          ),
+        ),
+      ],
+    ),
+  },
+)

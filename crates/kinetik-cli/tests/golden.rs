@@ -160,6 +160,13 @@ fn motion_blur() {
     golden("motion-blur", "tests/golden/motion-blur.kinetik", 0.2);
 }
 
+/// Modificateurs de formes (`04-shape-layers.md` §4) : Repeater (linéaire, rotatif), Offset
+/// Paths, Round Corners, Zig Zag (anguleux, lisse), Pucker & Bloat, Twist, Wiggle Paths, Merge.
+#[test]
+fn modifiers() {
+    golden("modifiers", "tests/golden/modifiers.kinetik", 0.5);
+}
+
 #[test]
 fn layers() {
     golden("layers", "tests/golden/layers.kinetik", 0.0);
