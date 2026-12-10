@@ -6,12 +6,12 @@
 //! caractère semi-transparent est isolé (son contour et son remplissage ne se voient pas l'un à
 //! travers l'autre). Dégradé par caractère : boîte du caractère, angle CSS.
 
+use crate::canvas::Canvas;
 use crate::scene::to_peniko;
 use glam::{DMat3, DVec2};
 use kinetik_anim::{CharInfo, CharState, Reveal, TextFrame, value_at};
 use kinetik_core::{Color, Gradient, Tempo, TextLayer, WipeDirection};
 use kinetik_text::{FontDb, LaidChar, PlacedGlyph, TextLayout, TextStyle, layout_text};
-use vello::Scene;
 use vello::kurbo::{Affine, Point, Rect, Stroke};
 use vello::peniko::{self, BlendMode, Compose, Fill, Mix};
 
@@ -217,7 +217,7 @@ enum Paint<'a> {
 }
 
 fn draw_glyphs(
-    scene: &mut Scene,
+    scene: &mut dyn Canvas,
     ctx: &mut TextCtx<'_>,
     glyphs: &[PlacedGlyph],
     origin: DVec2,
@@ -254,7 +254,7 @@ fn draw_glyphs(
 
 /// Dessine un calque texte à son temps local `t`, dans l'espace `layer_affine`.
 pub(crate) fn draw_text(
-    scene: &mut Scene,
+    scene: &mut dyn Canvas,
     ctx: &mut TextCtx<'_>,
     layer: &TextLayer,
     t: f64,
@@ -326,7 +326,7 @@ pub(crate) fn draw_text(
             draw_overlays(scene, &frame, text_box, size, base, &layout);
             return;
         }
-        scene.push_clip_layer(Fill::NonZero, base, &reveal_rect(text_box, r));
+        scene.push_clip_layer(base, &reveal_rect(text_box, r));
     }
 
     for (i, c) in layout.chars.iter().enumerate() {
@@ -358,7 +358,6 @@ pub(crate) fn draw_text(
         let margin = size + 3.0 * state.blur;
         if isolate {
             scene.push_layer(
-                Fill::NonZero,
                 BlendMode::default(),
                 state.opacity as f32,
                 char_affine,
@@ -389,12 +388,12 @@ pub(crate) fn draw_text(
         };
         let over_fill = stroke.is_none_or(|s| s.2);
         let fill_reveal = frame.effects.fill_reveal.filter(|r| r.amount < 1.0);
-        let paint_fill = |scene: &mut Scene, ctx: &mut TextCtx<'_>, at: Affine| {
+        let paint_fill = |scene: &mut dyn Canvas, ctx: &mut TextCtx<'_>, at: Affine| {
             let Some(p) = &fill_paint else { return };
             match &fill_reveal {
                 Some(r) if r.amount <= 0.0 => {}
                 Some(r) => {
-                    scene.push_clip_layer(Fill::NonZero, base, &reveal_rect(text_box, r));
+                    scene.push_clip_layer(base, &reveal_rect(text_box, r));
                     draw_glyphs(scene, ctx, glyphs, c.origin, size, at, p);
                     scene.pop_layer();
                 }
@@ -405,7 +404,6 @@ pub(crate) fn draw_text(
             let at = Affine::translate((d.x, d.y)) * char_affine;
             if blurred {
                 scene.push_layer(
-                    Fill::NonZero,
                     BlendMode::new(Mix::Normal, Compose::Plus),
                     *w as f32,
                     char_affine,
@@ -437,7 +435,7 @@ pub(crate) fn draw_text(
 
 /// Bloc (Block reveal) et curseur (Typewriter).
 fn draw_overlays(
-    scene: &mut Scene,
+    scene: &mut dyn Canvas,
     frame: &TextFrame,
     text_box: Rect,
     size: f64,

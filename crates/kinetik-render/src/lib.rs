@@ -3,6 +3,7 @@
 //! Le rendu est une fonction pure `render(project, comp, t) -> Image` : [`build_scene`] ne dépend
 //! que du projet et du temps, [`Renderer`] ne fait que l'exécuter sur le GPU.
 
+mod canvas;
 pub mod gpu;
 pub mod image;
 mod offscreen;

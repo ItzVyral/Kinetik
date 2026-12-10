@@ -6,6 +6,7 @@
 //! colors using 1.0 gamma » désactivé) et des navigateurs, donc de la vidéo de référence. Une
 //! option de fusion linéaire viendra avec les effets (phase 8).
 
+use crate::canvas::Canvas;
 use crate::text::{TextCtx, draw_text};
 use kinetik_anim::{evaluate_transform, world_matrices};
 use kinetik_core::{
@@ -68,7 +69,7 @@ fn fill_rule(r: FillRule) -> Fill {
     }
 }
 
-fn draw_op(scene: &mut Scene, layer_affine: Affine, op: &DrawOp) {
+fn draw_op(scene: &mut dyn Canvas, layer_affine: Affine, op: &DrawOp) {
     let transform = layer_affine * op.transform;
     let brush: peniko::Brush = match &op.brush {
         Brush::Solid(c) => to_peniko(*c, op.opacity).into(),
@@ -97,7 +98,7 @@ fn compose(c: Compose) -> PenikoBlend {
 /// leur couverture combinée (Add, Subtract, Intersect, inversion, opacité) est composée en
 /// `DestIn` (`01-concepts-fondamentaux.md` §5).
 fn apply_masks(
-    scene: &mut Scene,
+    scene: &mut dyn Canvas,
     masks: &[Mask],
     t: f64,
     tempo: Option<&Tempo>,
@@ -106,7 +107,7 @@ fn apply_masks(
     bounds: &Rect,
 ) {
     let white = peniko::Color::WHITE;
-    scene.push_layer(Fill::NonZero, compose(Compose::DestIn), 1.0, base, bounds);
+    scene.push_layer(compose(Compose::DestIn), 1.0, base, bounds);
     if kinetik_core::mask::starts_full(masks) {
         scene.fill(Fill::NonZero, base, white, None, bounds);
     }
@@ -118,10 +119,10 @@ fn apply_masks(
             MaskMode::Subtract => Compose::DestOut,
             MaskMode::Intersect => Compose::DestIn,
         };
-        scene.push_layer(Fill::NonZero, compose(mode), op, base, bounds);
+        scene.push_layer(compose(mode), op, base, bounds);
         if m.inverted {
             scene.fill(Fill::NonZero, base, white, None, bounds);
-            scene.push_layer(Fill::NonZero, compose(Compose::DestOut), 1.0, base, bounds);
+            scene.push_layer(compose(Compose::DestOut), 1.0, base, bounds);
             scene.fill(Fill::NonZero, layer_affine, white, None, &path);
             scene.pop_layer();
         } else {
@@ -150,7 +151,7 @@ fn build_comp(
     project: &Project,
     comp: &Composition,
     t: f64,
-    scene: &mut Scene,
+    scene: &mut dyn Canvas,
     ctx: &mut TextCtx<'_>,
     base: Affine,
     depth: u32,
@@ -177,13 +178,7 @@ fn build_comp(
         let blurred = sigma.0 > 0.1 || sigma.1 > 0.1;
         let isolated = opacity < 1.0 || layer.blend != BlendMode::Normal || masked || blurred;
         if isolated {
-            scene.push_layer(
-                Fill::NonZero,
-                blend_mode(layer.blend),
-                opacity as f32,
-                base,
-                &bounds,
-            );
+            scene.push_layer(blend_mode(layer.blend), opacity as f32, base, &bounds);
         }
         if blurred {
             // Flou : le calque (masques compris) est rendu hors écran dans sa boîte élargie de
@@ -366,7 +361,7 @@ fn layer_size(project: &Project, comp: &Composition, layer: &Layer) -> (f64, f64
 
 /// Effet `Turbulence` : la tuile de bruit répétée remplit la boîte du calque.
 fn draw_turbulence(
-    scene: &mut Scene,
+    scene: &mut dyn Canvas,
     effect: &Effect,
     (w, h): (f64, f64),
     t: f64,
@@ -411,7 +406,7 @@ fn draw_layer(
     comp: &Composition,
     layer: &Layer,
     local_t: f64,
-    scene: &mut Scene,
+    scene: &mut dyn Canvas,
     ctx: &mut TextCtx<'_>,
     affine: Affine,
     depth: u32,
@@ -453,7 +448,7 @@ fn draw_layer(
         LayerKind::Comp(id) => {
             if let Some(inner) = project.comps.get(id).filter(|_| depth < MAX_PRECOMP_DEPTH) {
                 // Une précomposition est découpée à ses propres dimensions, comme dans AE.
-                scene.push_clip_layer(Fill::NonZero, affine, &comp_rect(inner));
+                scene.push_clip_layer(affine, &comp_rect(inner));
                 build_comp(project, inner, local_t, scene, ctx, affine, depth + 1);
                 scene.pop_layer();
             }
