@@ -133,6 +133,21 @@ comp), Ctrl+Alt+H (keyframe maintenue)… La liste complète est dans
   `KINETIK_RENDER_THREADS=2` fixe le nombre de fils, par exemple pour limiter le bruit des
   ventilateurs.
 
+### Vidéos, calques d'effets et détourage
+
+- **Ctrl+I** (ou un glisser-déposer sur la fenêtre) importe vidéos, images, musiques, SVG et
+  projets. Une vidéo ou une image devient un calque ajusté à la composition, au temps courant.
+- **Ctrl+Alt+Y** crée un **calque d'effets** : ses effets (menu Calque › Effet) s'appliquent à
+  tout ce qui est dessous, à travers ses masques et à son opacité, comme dans AE. **E** affiche
+  les réglages des effets dans la timeline, où ils s'animent comme le reste.
+- **Clic droit sur un clip › Détourer le personnage (IA)** calcule un masque du personnage sur
+  tout le plan, avec un modèle spécialisé dans l'anime qui tourne sur votre machine, sans
+  réseau. Kinetik ajoute au-dessus du clip une copie détourée : un texte placé entre la copie et
+  le clip passe derrière le personnage. Le calcul se fait en arrière-plan, en priorité basse
+  (quelques secondes par image ; les images tenues de l'anime ne sont calculées qu'une fois).
+  Le modèle (176 Mo, ISNet `skytnt/anime-seg`, Apache-2.0) se télécharge au premier usage.
+  En ligne de commande : `kinetik-cli segment clip.mp4 -o masque.mkv`.
+
 ### Exporter
 
 **Ctrl+M** ajoute la composition à la **file d'attente de rendu**. Choisissez-y un format
