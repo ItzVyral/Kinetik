@@ -167,6 +167,13 @@ fn modifiers() {
     golden("modifiers", "tests/golden/modifiers.kinetik", 0.5);
 }
 
+/// Masques avancés : contour progressif, inversion adoucie, expansion et contraction, modes
+/// Lighten, Darken et Difference.
+#[test]
+fn masks_advanced() {
+    golden("masks-advanced", "tests/golden/masks-advanced.kinetik", 0.0);
+}
+
 #[test]
 fn layers() {
     golden("layers", "tests/golden/layers.kinetik", 0.0);
