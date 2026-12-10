@@ -107,6 +107,14 @@ Docs : `06-motion-blur-rendu.md`, `plateformes-et-packaging.md`
 - [ ] Fedora : `.rpm` (`cargo-generate-rpm`).
 - [x] (Bonus) AppImage (`packaging/appimage/build.sh`, avec `--install` pour le menu et les `.kinetik`). Flatpak : à faire.
 
+## Phase 12 — Edits vidéo : les trois priorités
+> Phases 12 et suivantes : feuille de route « mieux qu'After Effects », demandée le 2026-12-10 après le premier edit vidéo fait avec Kinetik. Elles ne dépendent pas de la phase 11 (facultative). ⭐ = plus fort impact pour les edits.
+Docs : `docs/engine/format-projet.md` (métrage), `docs/after-effects/01-concepts-fondamentaux.md`
+- [ ] ⭐ Import de vidéos et d'images dans l'interface (glisser-déposer, Fichier › Importer, Ctrl+I) : asset créé avec taille, cadence et durée (ffprobe), calque métrage à la taille de la comp.
+- [ ] ⭐ Calques d'effets (`LayerKind::Adjustment`, déjà dans le modèle, ignoré par le moteur) : leurs effets s'appliquent à tout ce qui est dessous, opacité et masques compris, comme AE.
+- [ ] ⭐ Détourage automatique d'un personnage (segmentation par modèle local, sans réseau) : cache alpha animé utilisable en track matte, pour passer un texte derrière un perso.
+**Acceptation :** refaire l'edit 16:9 « her » dans l'interface, sans éditer le `.kinetik` à la main, avec l'étalonnage dans un seul calque d'effets et le texte de fond qui passe derrière Marin.
+
 ---
 
 ## Journal des décisions
