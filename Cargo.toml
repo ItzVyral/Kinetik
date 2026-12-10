@@ -22,6 +22,7 @@ kinetik-io = { path = "crates/kinetik-io" }
 kinetik-export = { path = "crates/kinetik-export" }
 kinetik-expr = { path = "crates/kinetik-expr" }
 kinetik-templates = { path = "crates/kinetik-templates" }
+kinetik-vision = { path = "crates/kinetik-vision" }
 
 # Externes
 glam = { version = "0.34", features = ["serde"] }
