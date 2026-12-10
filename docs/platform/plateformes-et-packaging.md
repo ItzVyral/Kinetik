@@ -7,32 +7,14 @@
 - **Build** : `rust` et `cargo` (paquet `rust` ou `rustup`), `pkgconf`.
 - Support **Wayland natif** (winit) et X11, HiDPI fractionnaire.
 - Intégration bureau : fichier `.desktop`, icône SVG dans `/usr/share/icons/hicolor/scalable/apps/`, type MIME `application/x-kinetik` (`.kinetik`) avec association de fichier.
-- **PKGBUILD** dans `packaging/arch/` (paquet `kinetik-git` pour l'AUR) :
-
-```bash
-pkgname=kinetik-git
-pkgver=0.1.0
-pkgrel=1
-pkgdesc="Kinetic typography & vector motion design"
-arch=('x86_64' 'aarch64')
-url="https://example.invalid/kinetik"
-license=('GPL-3.0-or-later')
-depends=('vulkan-icd-loader' 'ffmpeg' 'fontconfig' 'libxkbcommon' 'wayland' 'pipewire-alsa')
-makedepends=('cargo' 'git' 'pkgconf')
-source=("$pkgname::git+file://$HOME/Documents/Code/Kinetik")
-sha256sums=('SKIP')
-build() { cd "$pkgname"; cargo build --release --locked -p kinetik-ui -p kinetik-cli; }
-package() {
-  cd "$pkgname"
-  install -Dm755 target/release/kinetik      "$pkgdir/usr/bin/kinetik"
-  install -Dm755 target/release/kinetik-cli  "$pkgdir/usr/bin/kinetik-cli"
-  install -Dm644 packaging/linux/kinetik.desktop "$pkgdir/usr/share/applications/kinetik.desktop"
-  install -Dm644 assets/branding/kinetik.svg     "$pkgdir/usr/share/icons/hicolor/scalable/apps/kinetik.svg"
-  install -Dm644 packaging/linux/kinetik.xml     "$pkgdir/usr/share/mime/packages/kinetik.xml"
-  cp -r assets "$pkgdir/usr/share/kinetik"
-}
-```
-Installation locale : `makepkg -si` depuis `packaging/arch/`.
+- **PKGBUILD** : `packaging/arch/PKGBUILD` (paquet `kinetik-git`, prêt pour l'AUR en remplaçant la
+  source `git+file://` par l'URL publique). Il compile `kinetik` et `kinetik-cli` en release, génère
+  les icônes PNG 16→512 avec `rsvg-convert` (version 32 px jusqu'à 48 px), installe le lanceur
+  `packaging/linux/kinetik.desktop`, le type MIME `packaging/linux/kinetik.xml`
+  (`application/x-kinetik`, icône `application-x-kinetik`), les polices livrées dans
+  `/usr/share/kinetik/fonts` avec leurs licences OFL, et les exemples. Les hooks pacman de
+  `desktop-file-utils`, `shared-mime-info` et `gtk-update-icon-cache` mettent à jour les caches.
+- Installation locale : `makepkg -si` depuis `packaging/arch/` ; désinstallation : `sudo pacman -R kinetik-git`.
 
 ## 2. Windows (option 1)
 wgpu → DX12/Vulkan. Installeur **MSI via `cargo-wix`** ou Inno Setup. ffmpeg embarqué (build LGPL de gyan.dev) dans `bin/`. Polices : DirectWrite via fontique.
