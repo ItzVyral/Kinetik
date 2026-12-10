@@ -106,7 +106,7 @@ const LATIN_SERIF: &str = "Bodoni Moda";
 
 /// Dossiers où chercher les polices livrées, dans l'ordre : `KINETIK_FONT_DIR`, installation
 /// (`<préfixe>/share/kinetik/fonts` à côté de l'exécutable, puis `/usr/share/kinetik/fonts`),
-/// sources du dépôt.
+/// sources du dépôt (cherchées au-dessus de l'exécutable).
 pub fn bundled_font_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     if let Some(d) = std::env::var_os("KINETIK_FONT_DIR") {
@@ -119,6 +119,18 @@ pub fn bundled_font_dirs() -> Vec<PathBuf> {
         dirs.push(prefix.join("share/kinetik/fonts"));
     }
     dirs.push(PathBuf::from("/usr/share/kinetik/fonts"));
+    // Dépôt : `assets/fonts` d'un dossier parent de l'exécutable (`target/release/kinetik`),
+    // sans chemin de compilation codé en dur (un paquet ne doit pas référencer `$srcdir`).
+    if let Ok(exe) = std::env::current_exe() {
+        for dir in exe.ancestors().skip(1) {
+            let fonts = dir.join("assets/fonts");
+            if fonts.is_dir() {
+                dirs.push(fonts);
+                break;
+            }
+        }
+    }
+    #[cfg(debug_assertions)]
     dirs.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts"));
     dirs
 }
