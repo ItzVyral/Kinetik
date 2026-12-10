@@ -29,3 +29,4 @@ packaging/arch/*.pkg.tar.*
 examples/night-dancer.m4a
 
 packaging/arch/kinetik/
+/dist/

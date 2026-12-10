@@ -1,0 +1,65 @@
+#!/bin/sh
+# Kinetik en AppImage. Copyright (c) 2026 ItzVyral — PolyForm Noncommercial 1.0.0.
+#
+#   Kinetik-x86_64.AppImage [projet.kinetik]   lance l'application
+#   Kinetik-x86_64.AppImage cli render …       lance kinetik-cli
+#   Kinetik-x86_64.AppImage --install          ajoute Kinetik au menu et associe les .kinetik
+#   Kinetik-x86_64.AppImage --uninstall        retire cette intégration
+HERE="$(dirname "$(readlink -f "$0")")"
+export KINETIK_FONT_DIR="${KINETIK_FONT_DIR:-$HERE/usr/share/kinetik/fonts}"
+
+data="${XDG_DATA_HOME:-$HOME/.local/share}"
+apps="$HOME/Applications"
+target="$apps/Kinetik.AppImage"
+
+refresh() {
+  command -v update-mime-database >/dev/null && update-mime-database "$data/mime" >/dev/null 2>&1
+  command -v update-desktop-database >/dev/null && update-desktop-database "$data/applications" >/dev/null 2>&1
+  command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q -t "$data/icons/hicolor" >/dev/null 2>&1
+  return 0
+}
+
+case "$1" in
+  --install)
+    if [ -z "$APPIMAGE" ]; then
+      echo "--install s'utilise depuis le fichier .AppImage" >&2
+      exit 1
+    fi
+    mkdir -p "$apps" "$data/applications" "$data/mime/packages"
+    [ "$(readlink -f "$APPIMAGE")" = "$(readlink -f "$target" 2>/dev/null)" ] || cp -f "$APPIMAGE" "$target"
+    chmod +x "$target"
+    for d in "$HERE"/usr/share/icons/hicolor/*/; do
+      size="$(basename "$d")"
+      for kind in apps mimetypes; do
+        for f in "$d$kind"/*; do
+          [ -e "$f" ] || continue
+          mkdir -p "$data/icons/hicolor/$size/$kind"
+          cp -f "$f" "$data/icons/hicolor/$size/$kind/"
+        done
+      done
+    done
+    cp -f "$HERE/usr/share/mime/packages/kinetik.xml" "$data/mime/packages/kinetik.xml"
+    sed "s|^Exec=.*|Exec=\"$target\" %f|; s|^TryExec=.*||" "$HERE/kinetik.desktop" > "$data/applications/kinetik.desktop"
+    refresh
+    echo "Kinetik est installé : $target"
+    echo "Il apparaît dans le menu, et les fichiers .kinetik s'ouvrent d'un double-clic."
+    exit 0
+    ;;
+  --uninstall)
+    rm -f "$data/applications/kinetik.desktop" "$data/mime/packages/kinetik.xml"
+    find "$data/icons/hicolor" \( -name 'kinetik.*' -o -name 'application-x-kinetik.*' \) -delete 2>/dev/null
+    refresh
+    echo "Intégration retirée. Le fichier $target reste en place (à supprimer à la main)."
+    exit 0
+    ;;
+  cli|kinetik-cli)
+    shift
+    exec "$HERE/usr/bin/kinetik-cli" "$@"
+    ;;
+esac
+
+# Lien symbolique nommé kinetik-cli vers l'AppImage : la CLI.
+case "$(basename "${ARGV0:-$0}")" in
+  kinetik-cli*) exec "$HERE/usr/bin/kinetik-cli" "$@" ;;
+esac
+exec "$HERE/usr/bin/kinetik" "$@"
