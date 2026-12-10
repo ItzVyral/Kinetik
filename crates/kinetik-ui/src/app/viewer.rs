@@ -1,0 +1,768 @@
+//! Viewer de composition : image rendue par Vello (même GPU qu'egui), zoom/pan, zones de
+//! sécurité, poignées de transform, plume, outils texte et forme.
+
+use super::theme::ACCENT;
+use super::{State, Tool};
+use crate::edit;
+use crate::props::{self, PropId, TransformField};
+use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
+use glam::{DMat4, DVec2, DVec3};
+use kinetik_anim::{evaluate_transform, world_matrices};
+use kinetik_core::{
+    Color, Composition, Layer, LayerKind, Path, Property, ShapeGroup, ShapeItem, ShapeLayer, Vertex,
+};
+
+/// État du viewer.
+#[derive(Debug, Clone, Default)]
+pub struct ViewerState {
+    /// Zoom (1 = 100 %) ; `None` : ajusté à la fenêtre.
+    pub zoom: Option<f32>,
+    pub pan: Vec2,
+    drag: Option<Drag>,
+}
+
+#[derive(Debug, Clone)]
+enum Drag {
+    Pan,
+    Move {
+        layer: usize,
+        last: DVec2,
+    },
+    Scale {
+        layer: usize,
+        anchor: Pos2,
+        start_dist: f32,
+        start: Vec<f64>,
+    },
+    Rotate {
+        layer: usize,
+        anchor: Pos2,
+        last_angle: f32,
+    },
+    Anchor {
+        layer: usize,
+        last: DVec2,
+    },
+    Vertex {
+        layer: usize,
+        group: usize,
+        item: usize,
+        vertex: usize,
+    },
+    NewShape {
+        from: DVec2,
+        ellipse: bool,
+    },
+}
+
+impl ViewerState {
+    pub fn fit(&mut self) {
+        self.zoom = None;
+        self.pan = Vec2::ZERO;
+    }
+}
+
+/// Repère écran ↔ composition.
+#[derive(Clone, Copy)]
+struct View {
+    origin: Pos2,
+    zoom: f32,
+}
+
+impl View {
+    fn to_screen(self, p: DVec2) -> Pos2 {
+        self.origin + Vec2::new(p.x as f32, p.y as f32) * self.zoom
+    }
+    fn to_comp(self, p: Pos2) -> DVec2 {
+        let v = (p - self.origin) / self.zoom;
+        DVec2::new(f64::from(v.x), f64::from(v.y))
+    }
+}
+
+fn apply(m: &DMat4, p: DVec2) -> DVec2 {
+    let v = m.transform_point3(DVec3::new(p.x, p.y, 0.0));
+    DVec2::new(v.x, v.y)
+}
+
+/// Vecteur du repère comp vers le repère parent d'un calque (partie linéaire seulement).
+fn to_parent(comp: &Composition, world: &[DMat4], layer: &Layer, v: DVec2) -> DVec2 {
+    let parent = layer
+        .parent
+        .and_then(|p| comp.layer_index(p))
+        .and_then(|i| world.get(i));
+    match parent {
+        Some(m) => {
+            let r = m.inverse().transform_vector3(DVec3::new(v.x, v.y, 0.0));
+            DVec2::new(r.x, r.y)
+        }
+        None => v,
+    }
+}
+
+/// Fixe une propriété du transform à `t` (keyframe si animée, comme AE).
+fn set_transform(c: &mut Composition, i: usize, f: TransformField, t: f64, value: &[f64]) {
+    let tempo = c.tempo;
+    if let Some(l) = c.layers.get_mut(i) {
+        let local = l.local_time(t, tempo.as_ref());
+        if let Some(p) = props::prop_mut(l, &PropId::Transform(f)) {
+            p.set_components(local, value, tempo.as_ref());
+        }
+    }
+}
+
+fn transform_value(c: &Composition, i: usize, f: TransformField, t: f64) -> Vec<f64> {
+    let tempo = c.tempo;
+    c.layers
+        .get(i)
+        .and_then(|l| {
+            let local = l.local_time(t, tempo.as_ref());
+            props::prop(l, &PropId::Transform(f)).map(|p| p.components_at(local, tempo.as_ref()))
+        })
+        .unwrap_or_default()
+}
+
+/// Matrice d'un groupe de formes à `local_t`.
+fn group_matrix(g: &ShapeGroup, local_t: f64, tempo: Option<&kinetik_core::Tempo>) -> DMat4 {
+    evaluate_transform(&g.transform, local_t, tempo).matrix()
+}
+
+/// Tracés éditables (premier niveau de groupe) : (groupe, élément, matrice calque→tracé).
+fn editable_paths(
+    layer: &Layer,
+    local_t: f64,
+    tempo: Option<&kinetik_core::Tempo>,
+) -> Vec<(usize, usize, DMat4, Path)> {
+    let LayerKind::Shape(s) = &layer.kind else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (gi, g) in s.groups.iter().enumerate() {
+        let m = group_matrix(g, local_t, tempo);
+        for (ii, item) in g.items.iter().enumerate() {
+            if let ShapeItem::Path {
+                path: Property::Static(p),
+            } = item
+            {
+                out.push((gi, ii, m, p.clone()));
+            }
+        }
+    }
+    out
+}
+
+pub fn ui(ui: &mut egui::Ui, s: &mut State) {
+    toolbar(ui, s);
+    let (resp, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
+    let rect = resp.rect;
+    painter.rect_filled(rect, 0.0, Color32::from_rgb(0x2A, 0x2A, 0x2E));
+    let Some(comp) = s.doc.comp().cloned() else {
+        painter.text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "Aucune composition",
+            egui::FontId::proportional(16.0),
+            Color32::GRAY,
+        );
+        return;
+    };
+    let size = Vec2::new(comp.size.0 as f32, comp.size.1 as f32);
+    let fit = ((rect.width() - 24.0) / size.x)
+        .min((rect.height() - 24.0) / size.y)
+        .max(0.01);
+    let zoom = s.viewer.zoom.unwrap_or(fit);
+    let view = View {
+        origin: rect.center() + s.viewer.pan - size * zoom / 2.0,
+        zoom,
+    };
+    let comp_rect = Rect::from_min_size(view.origin, size * zoom);
+
+    // Image.
+    let tex = s.viewer_texture();
+    match tex {
+        Ok((id, _)) => {
+            painter.image(
+                id,
+                comp_rect,
+                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                Color32::WHITE,
+            );
+        }
+        Err(e) => {
+            painter.rect_filled(comp_rect, 0.0, Color32::BLACK);
+            painter.text(
+                comp_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                e,
+                egui::FontId::proportional(14.0),
+                Color32::LIGHT_RED,
+            );
+        }
+    }
+    painter.rect_stroke(
+        comp_rect,
+        0.0,
+        Stroke::new(1.0, Color32::from_gray(90)),
+        StrokeKind::Outside,
+    );
+    if s.safe_zones {
+        for (k, a) in [(0.9, 120), (0.8, 90)] {
+            let r = Rect::from_center_size(comp_rect.center(), comp_rect.size() * k);
+            painter.rect_stroke(
+                r,
+                0.0,
+                Stroke::new(1.0, Color32::from_white_alpha(a)),
+                StrokeKind::Middle,
+            );
+        }
+        let c = comp_rect.center();
+        let stroke = Stroke::new(1.0, Color32::from_white_alpha(110));
+        painter.line_segment([c - Vec2::X * 12.0, c + Vec2::X * 12.0], stroke);
+        painter.line_segment([c - Vec2::Y * 12.0, c + Vec2::Y * 12.0], stroke);
+    }
+
+    let t = s.frame_time(s.time);
+    let tempo = comp.tempo;
+    let world = world_matrices(&comp, t);
+    let bounds = s.layer_bounds();
+
+    // Contour des calques sélectionnés, point d'ancrage, poignées.
+    let mut handles: Vec<(usize, Vec<Pos2>, Pos2)> = Vec::new();
+    for &i in &s.doc.selection.layers {
+        let (Some(layer), Some(m)) = (comp.layers.get(i), world.get(i)) else {
+            continue;
+        };
+        let local = layer.local_time(t, tempo.as_ref());
+        let anchor = evaluate_transform(&layer.transform, local, tempo.as_ref()).anchor;
+        let anchor_s = view.to_screen(apply(m, DVec2::new(anchor.x, anchor.y)));
+        let mut corners = Vec::new();
+        if let Some(Some(b)) = bounds.get(i) {
+            corners = [(b.x0, b.y0), (b.x1, b.y0), (b.x1, b.y1), (b.x0, b.y1)]
+                .iter()
+                .map(|&(x, y)| view.to_screen(apply(m, DVec2::new(x, y))))
+                .collect();
+            let mut pts = corners.clone();
+            pts.push(corners[0]);
+            painter.add(egui::Shape::line(pts, Stroke::new(1.0, ACCENT)));
+            for c in &corners {
+                painter.rect_filled(Rect::from_center_size(*c, Vec2::splat(7.0)), 0.0, ACCENT);
+            }
+        }
+        painter.circle_stroke(anchor_s, 5.0, Stroke::new(1.5, ACCENT));
+        painter.line_segment(
+            [anchor_s - Vec2::X * 8.0, anchor_s + Vec2::X * 8.0],
+            Stroke::new(1.0, ACCENT),
+        );
+        painter.line_segment(
+            [anchor_s - Vec2::Y * 8.0, anchor_s + Vec2::Y * 8.0],
+            Stroke::new(1.0, ACCENT),
+        );
+        handles.push((i, corners, anchor_s));
+
+        // Plume : sommets des tracés.
+        if s.tool == Tool::Pen {
+            for (_, _, gm, path) in editable_paths(layer, local, tempo.as_ref()) {
+                let mm = *m * gm;
+                let pts: Vec<Pos2> = path
+                    .vertices
+                    .iter()
+                    .map(|v| view.to_screen(apply(&mm, v.point)))
+                    .collect();
+                if pts.len() > 1 {
+                    let mut line = pts.clone();
+                    if path.closed {
+                        line.push(pts[0]);
+                    }
+                    painter.add(egui::Shape::line(
+                        line,
+                        Stroke::new(1.0, Color32::from_rgb(90, 180, 255)),
+                    ));
+                }
+                for p in pts {
+                    painter.rect_filled(
+                        Rect::from_center_size(p, Vec2::splat(8.0)),
+                        1.0,
+                        Color32::WHITE,
+                    );
+                    painter.rect_stroke(
+                        Rect::from_center_size(p, Vec2::splat(8.0)),
+                        1.0,
+                        Stroke::new(1.0, Color32::from_rgb(90, 180, 255)),
+                        StrokeKind::Middle,
+                    );
+                }
+            }
+        }
+    }
+
+    // Zoom (molette, pincement), pan (main, bouton du milieu, Espace maintenu… ici H).
+    if resp.hovered() {
+        let (scroll, zoom_delta, pointer) = ui.input(|i| {
+            (
+                i.smooth_scroll_delta.y,
+                i.zoom_delta(),
+                i.pointer.hover_pos(),
+            )
+        });
+        let factor = zoom_delta * (scroll / 400.0).exp();
+        if (factor - 1.0).abs() > 1e-4
+            && let Some(p) = pointer
+        {
+            let new_zoom = (zoom * factor).clamp(0.02, 32.0);
+            // Le point sous le curseur reste fixe.
+            let before = view.to_comp(p);
+            s.viewer.zoom = Some(new_zoom);
+            let origin_new = p - Vec2::new(before.x as f32, before.y as f32) * new_zoom;
+            let origin_center = rect.center() - size * new_zoom / 2.0;
+            s.viewer.pan = origin_new - origin_center;
+        }
+    }
+
+    let pointer = resp.interact_pointer_pos();
+    let middle = ui.input(|i| i.pointer.middle_down());
+    if resp.drag_started() {
+        let Some(p) = pointer else { return };
+        let cp = view.to_comp(p);
+        s.viewer.drag = if middle || s.tool == Tool::Hand {
+            Some(Drag::Pan)
+        } else {
+            start_drag(s, &comp, &world, &bounds, &handles, view, p, cp)
+        };
+    }
+    if resp.dragged() {
+        let delta = resp.drag_delta();
+        let p = pointer.unwrap_or_default();
+        let cp = view.to_comp(p);
+        update_drag(s, &comp, &world, view, delta, p, cp, t);
+    }
+    if resp.drag_stopped() {
+        if let Some(Drag::NewShape { from, ellipse }) = s.viewer.drag.take()
+            && let Some(p) = pointer
+        {
+            let to = view.to_comp(p);
+            let (a, b) = (from.min(to), from.max(to));
+            let size = (b - a).max(DVec2::splat(4.0));
+            s.add_layer(
+                if ellipse {
+                    "Nouvelle ellipse"
+                } else {
+                    "Nouveau rectangle"
+                },
+                |c, _| {
+                    let mut l = edit::shape_layer(c, ellipse);
+                    if let LayerKind::Shape(sh) = &mut l.kind
+                        && let Some(g) = sh.groups.first_mut()
+                        && let Some(
+                            ShapeItem::Rect { size: sz, .. } | ShapeItem::Ellipse { size: sz, .. },
+                        ) = g.items.first_mut()
+                    {
+                        *sz = Property::Static(size);
+                    }
+                    l.transform.position = Property::Static((a + b) / 2.0);
+                    l
+                },
+            );
+        }
+        s.viewer.drag = None;
+        s.doc.end_gesture();
+    }
+    if resp.clicked()
+        && let Some(p) = pointer
+    {
+        let shift = ui.input(|i| i.modifiers.shift);
+        click(s, &comp, &world, &bounds, view.to_comp(p), shift);
+    }
+    if s.preview.is_some() {
+        ui.ctx().request_repaint();
+    }
+}
+
+fn toolbar(ui: &mut egui::Ui, s: &mut State) {
+    ui.horizontal(|ui| {
+        for (tool, label, tip) in [
+            (Tool::Select, "⬉", "Sélection (V)"),
+            (Tool::Rotate, "⟲", "Rotation (W)"),
+            (Tool::Anchor, "⌖", "Point d'ancrage (Y)"),
+            (Tool::Hand, "✋", "Main (H)"),
+            (Tool::Pen, "✒", "Plume (G)"),
+            (Tool::Text, "T", "Texte (Ctrl+T)"),
+            (Tool::Rect, "◻", "Rectangle (Q)"),
+            (Tool::Ellipse, "○", "Ellipse (Q)"),
+        ] {
+            if ui
+                .selectable_label(s.tool == tool, label)
+                .on_hover_text(tip)
+                .clicked()
+            {
+                s.tool = tool;
+            }
+        }
+        ui.separator();
+        let zoom_label = s
+            .viewer
+            .zoom
+            .map_or_else(|| "Ajusté".to_owned(), |z| format!("{:.0} %", z * 100.0));
+        egui::ComboBox::from_id_salt("zoom")
+            .selected_text(zoom_label)
+            .width(80.0)
+            .show_ui(ui, |ui| {
+                if ui
+                    .selectable_label(s.viewer.zoom.is_none(), "Ajusté")
+                    .clicked()
+                {
+                    s.viewer.fit();
+                }
+                for z in [0.25, 0.5, 1.0, 2.0] {
+                    if ui
+                        .selectable_label(s.viewer.zoom == Some(z), format!("{:.0} %", z * 100.0))
+                        .clicked()
+                    {
+                        s.viewer.zoom = Some(z);
+                        s.viewer.pan = Vec2::ZERO;
+                    }
+                }
+            });
+        ui.toggle_value(&mut s.safe_zones, "Zones de sécurité");
+        if let Some(r) = s.renderer.as_ref()
+            && !r.missing_glyphs().is_empty()
+        {
+            let missing: String = r.missing_glyphs().iter().collect();
+            ui.colored_label(Color32::LIGHT_RED, format!("Glyphes manquants : {missing}"));
+        }
+    });
+}
+
+/// Calque sous le point `cp` (le plus haut dans la pile).
+fn hit_layer(
+    comp: &Composition,
+    world: &[DMat4],
+    bounds: &[Option<kinetik_render::kurbo::Rect>],
+    t: f64,
+    cp: DVec2,
+) -> Option<usize> {
+    let tempo = comp.tempo;
+    (0..comp.layers.len()).find(|&i| {
+        let l = &comp.layers[i];
+        if !l.switches.visible
+            || l.switches.locked
+            || !l.is_active(t, tempo.as_ref(), comp.duration)
+        {
+            return false;
+        }
+        let (Some(Some(b)), Some(m)) = (bounds.get(i), world.get(i)) else {
+            return false;
+        };
+        let p = apply(&m.inverse(), cp);
+        p.x >= b.x0 && p.x <= b.x1 && p.y >= b.y0 && p.y <= b.y1
+    })
+}
+
+#[allow(clippy::too_many_arguments, reason = "état de glisser du viewer")]
+fn start_drag(
+    s: &mut State,
+    comp: &Composition,
+    world: &[DMat4],
+    bounds: &[Option<kinetik_render::kurbo::Rect>],
+    handles: &[(usize, Vec<Pos2>, Pos2)],
+    view: View,
+    p: Pos2,
+    cp: DVec2,
+) -> Option<Drag> {
+    let t = s.frame_time(s.time);
+    match s.tool {
+        Tool::Hand => Some(Drag::Pan),
+        Tool::Rect | Tool::Ellipse => Some(Drag::NewShape {
+            from: cp,
+            ellipse: s.tool == Tool::Ellipse,
+        }),
+        Tool::Text => None,
+        Tool::Pen => {
+            // Sommet sous le curseur ?
+            for &i in &s.doc.selection.layers {
+                let (Some(layer), Some(m)) = (comp.layers.get(i), world.get(i)) else {
+                    continue;
+                };
+                let local = layer.local_time(t, comp.tempo.as_ref());
+                for (g, item, gm, path) in editable_paths(layer, local, comp.tempo.as_ref()) {
+                    let mm = *m * gm;
+                    for (vi, v) in path.vertices.iter().enumerate() {
+                        if view.to_screen(apply(&mm, v.point)).distance(p) < 8.0 {
+                            return Some(Drag::Vertex {
+                                layer: i,
+                                group: g,
+                                item,
+                                vertex: vi,
+                            });
+                        }
+                    }
+                }
+            }
+            None
+        }
+        Tool::Select | Tool::Rotate | Tool::Anchor => {
+            // Poignée d'angle : échelle.
+            if s.tool == Tool::Select {
+                for (i, corners, anchor) in handles {
+                    if corners.iter().any(|c| c.distance(p) < 8.0) {
+                        let start = transform_value(comp, *i, TransformField::Scale, t);
+                        return Some(Drag::Scale {
+                            layer: *i,
+                            anchor: *anchor,
+                            start_dist: anchor.distance(p).max(1.0),
+                            start,
+                        });
+                    }
+                }
+            }
+            let hit = hit_layer(comp, world, bounds, t, cp)
+                .filter(|i| s.doc.selection.layers.contains(i))
+                .or_else(|| hit_layer(comp, world, bounds, t, cp));
+            let i = hit.or_else(|| s.selected_layer())?;
+            if !s.doc.selection.layers.contains(&i) {
+                s.doc.selection.only_layer(i);
+            }
+            match s.tool {
+                Tool::Rotate => {
+                    let anchor = handles.iter().find(|h| h.0 == i).map_or(p, |h| h.2);
+                    Some(Drag::Rotate {
+                        layer: i,
+                        anchor,
+                        last_angle: (p - anchor).angle(),
+                    })
+                }
+                Tool::Anchor => Some(Drag::Anchor { layer: i, last: cp }),
+                _ => Some(Drag::Move { layer: i, last: cp }),
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments, reason = "état de glisser du viewer")]
+fn update_drag(
+    s: &mut State,
+    comp: &Composition,
+    world: &[DMat4],
+    _view: View,
+    delta: Vec2,
+    p: Pos2,
+    cp: DVec2,
+    t: f64,
+) {
+    let Some(drag) = s.viewer.drag.clone() else {
+        return;
+    };
+    match drag {
+        Drag::Pan => s.viewer.pan += delta,
+        Drag::NewShape { .. } => {}
+        Drag::Move { layer, last } => {
+            let d = cp - last;
+            let Some(l) = comp.layers.get(layer) else {
+                return;
+            };
+            let dp = to_parent(comp, world, l, d);
+            // Tous les calques sélectionnés bougent ensemble.
+            let sel: Vec<usize> = s.doc.selection.layers.iter().copied().collect();
+            s.doc.gesture("Déplacer", |c| {
+                for i in sel {
+                    let v = transform_value(c, i, TransformField::Position, t);
+                    if v.len() == 2 {
+                        set_transform(
+                            c,
+                            i,
+                            TransformField::Position,
+                            t,
+                            &[v[0] + dp.x, v[1] + dp.y],
+                        );
+                    }
+                }
+            });
+            s.viewer.drag = Some(Drag::Move { layer, last: cp });
+        }
+        Drag::Scale {
+            layer,
+            anchor,
+            start_dist,
+            start,
+        } => {
+            let k = f64::from(anchor.distance(p) / start_dist);
+            if start.len() == 2 {
+                s.doc.gesture("Échelle", |c| {
+                    set_transform(
+                        c,
+                        layer,
+                        TransformField::Scale,
+                        t,
+                        &[start[0] * k, start[1] * k],
+                    );
+                });
+            }
+        }
+        Drag::Rotate {
+            layer,
+            anchor,
+            last_angle,
+        } => {
+            let a = (p - anchor).angle();
+            let mut d = a - last_angle;
+            if d > std::f32::consts::PI {
+                d -= std::f32::consts::TAU;
+            } else if d < -std::f32::consts::PI {
+                d += std::f32::consts::TAU;
+            }
+            s.doc.gesture("Rotation", |c| {
+                let v = transform_value(c, layer, TransformField::Rotation, t);
+                if let Some(r) = v.first() {
+                    set_transform(
+                        c,
+                        layer,
+                        TransformField::Rotation,
+                        t,
+                        &[r + f64::from(d).to_degrees()],
+                    );
+                }
+            });
+            s.viewer.drag = Some(Drag::Rotate {
+                layer,
+                anchor,
+                last_angle: a,
+            });
+        }
+        Drag::Anchor { layer, last } => {
+            // Pan-behind (AE) : le point d'ancrage bouge, le calque reste en place.
+            let (Some(l), Some(m)) = (comp.layers.get(layer), world.get(layer)) else {
+                return;
+            };
+            let d = cp - last;
+            let dl = m.inverse().transform_vector3(DVec3::new(d.x, d.y, 0.0));
+            let dp = to_parent(comp, world, l, d);
+            s.doc.gesture("Point d'ancrage", |c| {
+                let a = transform_value(c, layer, TransformField::Anchor, t);
+                let pos = transform_value(c, layer, TransformField::Position, t);
+                if a.len() == 2 && pos.len() == 2 {
+                    set_transform(
+                        c,
+                        layer,
+                        TransformField::Anchor,
+                        t,
+                        &[a[0] + dl.x, a[1] + dl.y],
+                    );
+                    set_transform(
+                        c,
+                        layer,
+                        TransformField::Position,
+                        t,
+                        &[pos[0] + dp.x, pos[1] + dp.y],
+                    );
+                }
+            });
+            s.viewer.drag = Some(Drag::Anchor { layer, last: cp });
+        }
+        Drag::Vertex {
+            layer,
+            group,
+            item,
+            vertex,
+        } => {
+            let (Some(l), Some(m)) = (comp.layers.get(layer), world.get(layer)) else {
+                return;
+            };
+            let local = l.local_time(t, comp.tempo.as_ref());
+            let LayerKind::Shape(sh) = &l.kind else {
+                return;
+            };
+            let Some(g) = sh.groups.get(group) else {
+                return;
+            };
+            let mm = *m * group_matrix(g, local, comp.tempo.as_ref());
+            let target = apply(&mm.inverse(), cp);
+            s.doc.gesture("Déplacer un sommet", |c| {
+                if let Some(LayerKind::Shape(sh)) = c.layers.get_mut(layer).map(|l| &mut l.kind)
+                    && let Some(ShapeItem::Path {
+                        path: Property::Static(path),
+                    }) = sh.groups.get_mut(group).and_then(|g| g.items.get_mut(item))
+                    && let Some(v) = path.vertices.get_mut(vertex)
+                {
+                    v.point = target;
+                }
+            });
+        }
+    }
+}
+
+fn click(
+    s: &mut State,
+    comp: &Composition,
+    world: &[DMat4],
+    bounds: &[Option<kinetik_render::kurbo::Rect>],
+    cp: DVec2,
+    shift: bool,
+) {
+    let t = s.frame_time(s.time);
+    match s.tool {
+        Tool::Text => {
+            s.add_layer("Nouveau texte", |c, _| {
+                let mut l = edit::text_layer(c, "TEXTE");
+                l.transform.position = Property::Static(cp);
+                l
+            });
+            s.focus_text = true;
+        }
+        Tool::Pen => pen_click(s, comp, world, cp, t),
+        Tool::Select | Tool::Rotate | Tool::Anchor => match hit_layer(comp, world, bounds, t, cp) {
+            Some(i) if shift => {
+                if !s.doc.selection.layers.remove(&i) {
+                    s.doc.selection.layers.insert(i);
+                }
+            }
+            Some(i) => s.doc.selection.only_layer(i),
+            None if !shift => s.doc.selection.clear(),
+            None => {}
+        },
+        _ => {}
+    }
+}
+
+/// Plume : ajoute un sommet au tracé du calque de forme sélectionné, ou crée un calque.
+fn pen_click(s: &mut State, comp: &Composition, world: &[DMat4], cp: DVec2, t: f64) {
+    let target = s.selected_layer().and_then(|i| {
+        let l = comp.layers.get(i)?;
+        let local = l.local_time(t, comp.tempo.as_ref());
+        let (g, item, gm, _) = editable_paths(l, local, comp.tempo.as_ref())
+            .into_iter()
+            .next()?;
+        Some((i, g, item, *world.get(i)? * gm))
+    });
+    match target {
+        Some((i, g, item, m)) => {
+            let p = apply(&m.inverse(), cp);
+            s.doc.edit("Ajouter un sommet", |c| {
+                if let Some(LayerKind::Shape(sh)) = c.layers.get_mut(i).map(|l| &mut l.kind)
+                    && let Some(ShapeItem::Path {
+                        path: Property::Static(path),
+                    }) = sh.groups.get_mut(g).and_then(|g| g.items.get_mut(item))
+                {
+                    path.vertices.push(Vertex::corner(p));
+                }
+            });
+        }
+        None => {
+            s.add_layer("Nouveau tracé", |_, _| {
+                let mut stroke = ShapeItem::stroke(Color::from_srgb8(0xFF, 0x73, 0x00, 255), 24.0);
+                if let ShapeItem::Stroke { cap, join, .. } = &mut stroke {
+                    *cap = kinetik_core::LineCap::Round;
+                    *join = kinetik_core::LineJoin::Round;
+                }
+                Layer::new(
+                    "Tracé",
+                    LayerKind::Shape(ShapeLayer {
+                        groups: vec![ShapeGroup::new(vec![
+                            ShapeItem::Path {
+                                path: Property::Static(Path::new(vec![Vertex::corner(cp)], false)),
+                            },
+                            stroke,
+                        ])],
+                    }),
+                )
+            });
+        }
+    }
+}
