@@ -126,6 +126,9 @@ enum Cmd {
         /// Titre de la carte de fin.
         #[arg(long)]
         title: Option<String>,
+        /// Taille de la composition, LARGEURxHAUTEUR (1080x1920 : vertical 9:16).
+        #[arg(long, default_value = "1920x1080", value_parser = parse_size)]
+        size: (u32, u32),
         /// Projet .kinetik à écrire.
         #[arg(short, long)]
         output: PathBuf,
@@ -525,7 +528,23 @@ struct AssistantArgs<'a> {
     seconds: f64,
     bpm: f64,
     title: Option<String>,
+    size: (u32, u32),
     output: &'a Path,
+}
+
+/// `1080x1920` → (1080, 1920) ; dimensions paires de 16 à 8192.
+fn parse_size(s: &str) -> std::result::Result<(u32, u32), String> {
+    let (w, h) = s
+        .split_once(['x', 'X', '×'])
+        .ok_or_else(|| format!("« {s} » : LARGEURxHAUTEUR attendu (ex. 1080x1920)"))?;
+    let n = |v: &str| {
+        v.trim()
+            .parse::<u32>()
+            .ok()
+            .filter(|n| (16..=8192).contains(n) && n % 2 == 0)
+            .ok_or_else(|| format!("« {v} » : nombre pair de 16 à 8192 attendu"))
+    };
+    Ok((n(w)?, n(h)?))
 }
 
 fn assistant(a: &AssistantArgs<'_>) -> Result<()> {
@@ -555,6 +574,7 @@ fn assistant(a: &AssistantArgs<'_>) -> Result<()> {
     }
     let mut req = kinetik_templates::Request::new(style, lines, a.bpm);
     req.seconds = a.seconds;
+    req.size = a.size;
     req.title = a.title.clone();
     if let Some(music) = a.music {
         let clip =
@@ -698,6 +718,7 @@ fn main() -> ExitCode {
             seconds,
             bpm,
             title,
+            size,
             output,
         } => assistant(&AssistantArgs {
             lyrics,
@@ -707,6 +728,7 @@ fn main() -> ExitCode {
             seconds: *seconds,
             bpm: *bpm,
             title: title.clone(),
+            size: *size,
             output,
         }),
         Cmd::Analyze { audio, beats } => analyze(audio, *beats),
