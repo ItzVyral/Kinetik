@@ -21,7 +21,31 @@ pub const LABELS: [Color32; 8] = [
     Color32::from_rgb(0x67, 0x7D, 0xE0),
 ];
 
+/// Police japonaise livrée, en repli des polices d'egui (noms de calques, textes 今夜…).
+fn cjk_fallback() -> Option<Vec<u8>> {
+    kinetik_text::fonts::bundled_font_dirs()
+        .into_iter()
+        .map(|d| d.join("ZenKakuGothicNew/ZenKakuGothicNew-Regular.ttf"))
+        .find_map(|p| std::fs::read(p).ok())
+}
+
+fn fonts(ctx: &egui::Context) {
+    let Some(data) = cjk_fallback() else {
+        return;
+    };
+    let mut defs = egui::FontDefinitions::default();
+    defs.font_data.insert(
+        "cjk".into(),
+        std::sync::Arc::new(egui::FontData::from_owned(data)),
+    );
+    for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+        defs.families.entry(family).or_default().push("cjk".into());
+    }
+    ctx.set_fonts(defs);
+}
+
 pub fn apply(ctx: &egui::Context) {
+    fonts(ctx);
     let mut v = Visuals::dark();
     let bg = Color32::from_rgb(0x1E, 0x1E, 0x21);
     v.panel_fill = bg;

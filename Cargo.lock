@@ -2003,6 +2003,7 @@ dependencies = [
  "kinetik-export",
  "kinetik-io",
  "kinetik-render",
+ "kinetik-text",
  "rfd",
  "ron",
  "serde",
