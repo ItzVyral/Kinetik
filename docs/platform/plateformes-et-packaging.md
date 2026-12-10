@@ -15,6 +15,15 @@
   `/usr/share/kinetik/fonts` avec leurs licences OFL, et les exemples. Les hooks pacman de
   `desktop-file-utils`, `shared-mime-info` et `gtk-update-icon-cache` mettent à jour les caches.
 - Installation locale : `makepkg -si` depuis `packaging/arch/` ; désinstallation : `sudo pacman -R kinetik-git`.
+- **AppImage** : `packaging/appimage/build.sh` assemble `Kinetik.AppDir` (binaires, polices,
+  exemples, licences, lanceur, MIME, icônes) et le passe à `appimagetool` avec le runtime type 2
+  (`APPIMAGETOOL`, `RUNTIME` ; `PREFIX` réutilise un arbre déjà compilé, sinon `cargo build
+  --release` sans chemins de compilation). Les binaires n'ont besoin que de glibc, libgcc,
+  fontconfig et alsa-lib, présents sur tout bureau Arch ; Vulkan, Wayland et X11 sont chargés à
+  l'exécution depuis le système (le pilote GPU doit être celui de la machine). `AppRun` trouve
+  les polices dans l'image, lance `kinetik-cli` avec l'argument `cli`, et `--install` /
+  `--uninstall` gèrent l'intégration bureau dans `~/.local/share` (copie dans
+  `~/Applications`), sans `sudo`. Lancement : `fuse2`, ou `APPIMAGE_EXTRACT_AND_RUN=1`.
 
 ## 2. Windows (option 1)
 wgpu → DX12/Vulkan. Installeur **MSI via `cargo-wix`** ou Inno Setup. ffmpeg embarqué (build LGPL de gyan.dev) dans `bin/`. Polices : DirectWrite via fontique.

@@ -11,6 +11,28 @@ Cible principale : **Arch Linux** (Wayland et X11, rendu Vulkan).
 
 ## Installation sur Arch Linux
 
+### Le plus simple : l'AppImage
+
+Un seul fichier, rien à compiler. Il faut un pilote Vulkan (`vulkan-radeon`, `vulkan-intel` ou
+`nvidia-utils`), `fuse2`, et `ffmpeg` pour exporter des vidéos.
+
+```bash
+sudo pacman -S --needed fuse2 ffmpeg
+chmod +x Kinetik-0.1.0-x86_64.AppImage
+./Kinetik-0.1.0-x86_64.AppImage --install
+```
+
+`--install` copie l'AppImage dans `~/Applications`, ajoute Kinetik au menu et associe les
+fichiers `.kinetik` (double-clic pour les ouvrir), sans `sudo`. `--uninstall` retire cette
+intégration. Sans installation, l'AppImage se lance aussi telle quelle, et
+`./Kinetik-0.1.0-x86_64.AppImage cli render projet.kinetik -o video.mp4` donne la ligne de
+commande.
+
+Pour construire l'AppImage soi-même : `packaging/appimage/build.sh` (avec `appimagetool` et le
+runtime AppImage, voir l'en-tête du script).
+
+### Depuis les sources : le paquet `kinetik-git`
+
 Prérequis : un pilote Vulkan (`vulkan-radeon`, `vulkan-intel` ou `nvidia-utils`) et `base-devel`.
 
 ```bash
