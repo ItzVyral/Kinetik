@@ -11,7 +11,7 @@
 
 use clap::{Parser, Subcommand};
 use kinetik_core::{Composition, Project};
-use kinetik_export::{Codec, FfmpegEncoder, VideoSettings, write_png, write_png16};
+use kinetik_export::{OutputOptions, Preset, write_png};
 use kinetik_render::Renderer;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -63,7 +63,12 @@ enum Cmd {
         /// Profondeur des séquences PNG (8 ou 16 bits).
         #[arg(long, default_value_t = 8)]
         depth: u8,
+        /// Format prédéfini (taille, codec, transparence) : voir `kinetik-cli presets`.
+        #[arg(long)]
+        preset: Option<String>,
     },
+    /// Liste les formats prédéfinis d'export.
+    Presets,
     /// Affiche les compositions d'un projet.
     Info { project: PathBuf },
     /// Joue une piste audio et affiche l'horloge audio face à l'horloge murale.
@@ -180,38 +185,17 @@ struct RenderOptions<'a> {
     audio: bool,
     alpha: bool,
     depth: u8,
+    preset: Option<&'static Preset>,
     /// Dossier du projet : base des chemins d'assets relatifs.
     project_dir: &'a Path,
 }
 
-/// Piste audio de l'export d'après la composition (`None` si elle n'en a pas).
-fn audio_track(
-    project: &Project,
-    c: &Composition,
-    dir: &Path,
-) -> Result<Option<kinetik_export::AudioTrack>> {
-    let Some(a) = &c.audio else { return Ok(None) };
-    let asset = project
-        .assets
-        .get(&a.asset)
-        .ok_or_else(|| format!("asset audio « {} » introuvable dans le projet", a.asset))?;
-    let path = dir.join(&asset.path);
-    if !path.exists() {
-        return Err(format!("fichier audio introuvable : {}", path.display()));
-    }
-    let duration = c.frame_count() as f64 / c.fps.fps();
-    let mut track = kinetik_export::AudioTrack::new(path, a.start_in_file, duration);
-    track.fade_in = a.fade_in;
-    track.fade_out = a.fade_out;
-    Ok(Some(track))
-}
-
 fn render(project_path: &Path, output: &Path, opts: &RenderOptions<'_>) -> Result<()> {
     let project = kinetik_io::load_project(project_path).map_err(|e| e.to_string())?;
-    let (id, c) = pick_comp(&project, opts.comp)?;
+    let (id, _) = pick_comp(&project, opts.comp)?;
     let mut renderer = Renderer::with_system_fonts(opts.system_fonts).map_err(|e| e.to_string())?;
     renderer.set_project_dir(opts.project_dir);
-    render_output(&project, &id, c, &mut renderer, output, opts)?;
+    render_output(&project, &id, &mut renderer, output, opts)?;
     for e in renderer.expression_errors() {
         eprintln!("attention : expression : {e}");
     }
@@ -234,57 +218,28 @@ fn render(project_path: &Path, output: &Path, opts: &RenderOptions<'_>) -> Resul
 fn render_output(
     project: &Project,
     id: &str,
-    c: &Composition,
     renderer: &mut Renderer,
     output: &Path,
     opts: &RenderOptions<'_>,
 ) -> Result<()> {
-    let frame = opts.frame;
     let ext = extension(output);
-    let codec = Codec::from_extension(&ext);
-    if opts.alpha && !(ext == "png" || codec.is_some_and(Codec::has_alpha)) {
-        return Err(format!(
-            "--alpha : « .{ext} » ne garde pas la transparence (.mov, .webm, .gif ou .png)"
-        ));
-    }
-    // Fond transparent : la couleur de fond de la comp n'est pas rendue (RVB + alpha d'AE).
-    let transparent;
-    let project = if opts.alpha {
-        let mut p = project.clone();
-        if let Some(comp) = p.comps.get_mut(id) {
-            comp.bg.a = 0.0;
-        }
-        transparent = p;
-        &transparent
-    } else {
-        project
-    };
-    if ext == "json" {
-        if frame.is_some() {
-            return Err("--frame ne s'utilise qu'avec une image .png".into());
-        }
-        let comp = project.comp(id).ok_or("composition introuvable")?;
-        let export = renderer.with_expression_hook(project, comp, |fonts, hook| {
-            kinetik_export::export_lottie(project, id, fonts, hook)
-        })?;
-        let text = serde_json::to_string(&export.json).map_err(|e| e.to_string())?;
-        std::fs::write(output, &text).map_err(|e| format!("{} : {e}", output.display()))?;
-        for w in &export.warnings {
-            eprintln!("attention : Lottie : {w}");
-        }
-        eprintln!(
-            "{} : Lottie « {id} », {} Kio",
-            output.display(),
-            text.len().div_ceil(1024)
-        );
-        return Ok(());
-    }
     let sequence = kinetik_export::sequence_path(output, 0).is_some();
     if ext == "png" && !sequence {
         if opts.depth == 16 {
             return Err("--depth 16 : séquences PNG seulement (nom avec des #)".into());
         }
-        let t = frame.unwrap_or(0.0);
+        let render_project;
+        let project = if opts.alpha {
+            let mut p = project.clone();
+            if let Some(comp) = p.comps.get_mut(id) {
+                comp.bg.a = 0.0;
+            }
+            render_project = p;
+            &render_project
+        } else {
+            project
+        };
+        let t = opts.frame.unwrap_or(0.0);
         let img = renderer.render(project, id, t).map_err(|e| e.to_string())?;
         write_png(output, &img).map_err(|e| e.to_string())?;
         eprintln!(
@@ -295,77 +250,64 @@ fn render_output(
         );
         return Ok(());
     }
-    if frame.is_some() {
+    if opts.frame.is_some() {
         return Err("--frame ne s'utilise qu'avec une image .png".into());
     }
-    let (w, h) = c.size;
-    let count = c.frame_count();
-    let start = Instant::now();
-    let progress = |n: i64| {
-        if n % 30 == 29 || n + 1 == count {
-            eprint!("\rimage {}/{count}", n + 1);
-        }
-    };
-    let gpu = renderer.adapter_name().to_owned();
-    let done = |what: String| {
-        let secs = start.elapsed().as_secs_f64();
-        eprintln!(
-            "\r{what} {w}×{h} à {:.3} img/s en {secs:.1} s ({:.1} img/s, GPU {})",
-            c.fps.fps(),
-            count as f64 / secs.max(1e-9),
-            gpu
-        );
-    };
-    if ext == "png" {
-        if !matches!(opts.depth, 8 | 16) {
-            return Err(format!("--depth {} : 8 ou 16 attendu", opts.depth));
-        }
-        if let Some(dir) = output.parent().filter(|d| !d.as_os_str().is_empty()) {
-            std::fs::create_dir_all(dir).map_err(|e| format!("{} : {e}", dir.display()))?;
-        }
-        for n in 0..count {
-            let t = c.fps.frame_to_time(n);
-            let img = renderer.render(project, id, t).map_err(|e| e.to_string())?;
-            let path = kinetik_export::sequence_path(output, n.unsigned_abs())
-                .unwrap_or_else(|| output.into());
-            if opts.depth == 16 {
-                write_png16(&path, &img)
-            } else {
-                write_png(&path, &img)
+    let mut out = match opts.preset {
+        Some(p) => {
+            if !ext.is_empty() && ext != p.ext {
+                return Err(format!(
+                    "--preset {} produit un .{} (sortie : « .{ext} »)",
+                    p.id, p.ext
+                ));
             }
-            .map_err(|e| e.to_string())?;
-            progress(n);
+            p.options(opts.project_dir)
         }
-        done(format!(
-            "{} : {count} PNG {} bits",
-            output.display(),
-            opts.depth
-        ));
-        return Ok(());
-    }
-    let Some(codec) = codec else {
-        return Err(format!(
-            "format de sortie non pris en charge : « .{ext} » \
-             (attendu .png, .mp4, .mov, .webm, .gif ou .json)"
-        ));
+        None => OutputOptions::new(opts.project_dir),
     };
-    let mut settings = VideoSettings::new(w, h, c.fps);
-    settings.codec = codec;
-    settings.crf = opts.crf;
-    if opts.audio && codec != Codec::Gif {
-        settings.audio = audio_track(project, c, opts.project_dir)?;
+    out.crf = opts.crf;
+    out.audio = opts.audio;
+    out.alpha |= opts.alpha;
+    if opts.depth != 8 {
+        out.depth = opts.depth;
     }
-    let mut enc = FfmpegEncoder::spawn(output, settings).map_err(|e| e.to_string())?;
-    for n in 0..count {
-        // Temps exact de l'image n (pas d'accumulation d'erreurs).
-        let t = c.fps.frame_to_time(n);
-        let img = renderer.render(project, id, t).map_err(|e| e.to_string())?;
-        enc.write_frame(&img).map_err(|e| e.to_string())?;
-        progress(n);
+    let output = match (opts.preset, ext.is_empty()) {
+        (Some(p), true) => output.with_extension(p.ext),
+        _ => output.to_owned(),
+    };
+    let start = Instant::now();
+    let summary =
+        kinetik_export::render_comp(project, id, renderer, &output, &out, &mut |n, total| {
+            if n % 30 == 0 || n == total {
+                eprint!("\rimage {n}/{total}");
+            }
+        })?;
+    for w in &summary.warnings {
+        eprintln!("attention : Lottie : {w}");
     }
-    let frames = enc.finish().map_err(|e| e.to_string())?;
-    done(format!("{} : {frames} images", output.display()));
+    let secs = start.elapsed().as_secs_f64();
+    let (w, h) = summary.size;
+    if summary.frames == 0 {
+        eprintln!(
+            "{} : Lottie « {id} » ({w}×{h}) en {secs:.1} s",
+            output.display()
+        );
+    } else {
+        eprintln!(
+            "\r{} : {} images {w}×{h} en {secs:.1} s ({:.1} img/s, GPU {})",
+            output.display(),
+            summary.frames,
+            summary.frames as f64 / secs.max(1e-9),
+            renderer.adapter_name()
+        );
+    }
     Ok(())
+}
+
+fn presets() {
+    for p in kinetik_export::PRESETS {
+        println!("{:<14} .{:<5} {}", p.id, p.ext, p.name);
+    }
 }
 
 fn info(project_path: &Path) -> Result<()> {
@@ -694,6 +636,7 @@ fn main() -> ExitCode {
             no_audio,
             alpha,
             depth,
+            preset,
         } => render(
             project,
             output,
@@ -706,10 +649,26 @@ fn main() -> ExitCode {
                 audio: !no_audio,
                 alpha: *alpha,
                 depth: *depth,
+                preset: match preset.as_deref() {
+                    Some(id) => match kinetik_export::find_preset(id) {
+                        Some(p) => Some(p),
+                        None => {
+                            eprintln!(
+                                "erreur : format prédéfini inconnu « {id} » (kinetik-cli presets)"
+                            );
+                            return ExitCode::FAILURE;
+                        }
+                    },
+                    None => None,
+                },
                 project_dir: project.parent().unwrap_or(Path::new(".")),
             },
         ),
         Cmd::Info { project } => info(project),
+        Cmd::Presets => {
+            presets();
+            Ok(())
+        }
         Cmd::ImportSvg { svg, output, bg } => import_svg(svg, output, bg),
         Cmd::Assistant {
             lyrics,
