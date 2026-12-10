@@ -10,6 +10,10 @@ pub struct Asset {
     pub path: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sha256: Option<String>,
+    /// Taille en pixels d'un métrage (vidéo, image) : boîte de ses calques pour les effets, les
+    /// caches et la sélection. Absente : taille de la comp.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<(u32, u32)>,
 }
 
 /// Projet Kinetik. Les maps sont ordonnées (`BTreeMap`) pour une écriture déterministe.

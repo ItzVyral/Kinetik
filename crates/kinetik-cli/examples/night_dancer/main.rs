@@ -141,6 +141,7 @@ fn main() {
             // Extrait audio de la référence (non versionné) : à placer à côté du projet.
             path: "night-dancer.m4a".into(),
             sha256: None,
+            size: None,
         },
     );
     project.comps.insert("main".into(), main);

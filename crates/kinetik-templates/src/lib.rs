@@ -990,6 +990,7 @@ pub fn generate(req: &Request, fonts: &mut FontDb) -> Project {
             kinetik_core::Asset {
                 path: path.clone(),
                 sha256: None,
+                size: None,
             },
         );
         comp.audio = Some(CompAudio {

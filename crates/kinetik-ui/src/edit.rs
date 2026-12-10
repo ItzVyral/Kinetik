@@ -55,6 +55,7 @@ pub fn attach_music(project: &mut Project, comp_id: &str, path: &std::path::Path
         kinetik_core::Asset {
             path: path.to_string_lossy().into_owned(),
             sha256: None,
+            size: None,
         },
     );
     if let Some(c) = project.comps.get_mut(comp_id) {
