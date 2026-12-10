@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200" viewBox="0 0 320 200">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#07070c"/>
+      <stop offset="1" stop-color="#2b2a1e"/>
+    </linearGradient>
+    <radialGradient id="sun" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#FFD54A"/>
+      <stop offset="1" stop-color="#FF7300" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <!-- Billet à encoches (arcs relatifs) -->
+  <path d="M10 10 H200 V80 a12 12 0 0 0 0 24 V170 H10 V104 a12 12 0 0 0 0 -24 Z" fill="url(#sky)" stroke="#FF7300" stroke-width="3"/>
+  <circle cx="70" cy="70" r="40" fill="url(#sun)"/>
+  <line x1="150" y1="20" x2="150" y2="160" stroke="#C9C8CE" stroke-width="2" stroke-dasharray="6 5"/>
+  <g transform="translate(255 95) rotate(20)" opacity="0.85">
+    <polygon points="0,-50 14,-15 50,-15 22,8 32,45 0,24 -32,45 -22,8 -50,-15 -14,-15" fill="#1236FF"/>
+    <ellipse cx="0" cy="0" rx="14" ry="9" fill="#EFEEF1"/>
+  </g>
+  <path d="M30 140 Q 70 110 110 140 T 190 140" fill="none" stroke="#FFD20A" stroke-width="5" stroke-linecap="round"/>
+  <path fill-rule="evenodd" fill="#FF7300" d="M215 150 h80 v40 h-80 Z M235 160 h40 v20 h-40 Z"/>
+</svg>

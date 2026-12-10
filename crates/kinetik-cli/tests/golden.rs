@@ -197,6 +197,25 @@ fn effects() {
     golden("effects", "tests/golden/effects.kinetik", 0.5);
 }
 
+/// Import SVG (`kinetik-cli import-svg`) : arcs, dégradés linéaire et radial (unités de la
+/// boîte), tirets, groupe transformé et translucide, quadratiques, règle pair-impair.
+#[test]
+fn svg_import() {
+    let root = root();
+    let out = root.join("target/golden-diff");
+    std::fs::create_dir_all(&out).unwrap();
+    let status = Command::new(env!("CARGO_BIN_EXE_kinetik-cli"))
+        .args(["import-svg"])
+        .arg(root.join("tests/golden/svg/badge.svg"))
+        .arg("-o")
+        .arg(out.join("svg-import.kinetik"))
+        .args(["--bg", "#EFEEF1"])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    golden("svg-import", "target/golden-diff/svg-import.kinetik", 0.0);
+}
+
 #[test]
 fn layers() {
     golden("layers", "tests/golden/layers.kinetik", 0.0);
