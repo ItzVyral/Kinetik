@@ -128,6 +128,14 @@ Docs : `docs/engine/format-projet.md` (métrage), `docs/after-effects/01-concept
 - [ ] Relink des médias manquants par empreinte SHA-256.
 **Acceptation :** importer un épisode entier, le découper en plans et monter 20 plans sans quitter l'interface, en lecture fluide.
 
+## Phase 14 — Temps et vitesse
+- [ ] ⭐ Time remap (accélérations, ralentis) avec courbe dans le Graph editor.
+- [ ] ⭐ Velocity edit en un clic calé sur le tempo (ralenti avant le temps, accélération sur la frappe).
+- [ ] ⭐ Interpolation d'images (type RIFE) pour des ralentis fluides sur l'anime à 24 i/s.
+- [ ] Gel d'image, lecture inversée, boucles ping-pong de clips.
+- [ ] Frame blending pour adoucir les changements de vitesse.
+**Acceptation :** une rampe de vitesse posée sur un temps reste calée sur la grille quand on change le BPM.
+
 ---
 
 ## Journal des décisions
