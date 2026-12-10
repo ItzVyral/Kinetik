@@ -8,7 +8,10 @@
 
 use crate::text::{TextCtx, draw_text};
 use kinetik_anim::{evaluate_transform, world_matrices};
-use kinetik_core::{BlendMode, Color, Composition, FillRule, Gradient, Layer, LayerKind, Project};
+use kinetik_core::{
+    BlendMode, Color, Composition, FillRule, Gradient, Layer, LayerKind, Mask, MaskMode, Project,
+    Tempo,
+};
 use kinetik_shapes::{Brush, DrawOp, PaintStyle, affine_from_mat4, evaluate_shape};
 use kinetik_text::FontDb;
 use vello::Scene;
@@ -86,6 +89,49 @@ fn draw_op(scene: &mut Scene, layer_affine: Affine, op: &DrawOp) {
     }
 }
 
+fn compose(c: Compose) -> PenikoBlend {
+    PenikoBlend::new(Mix::Normal, c)
+}
+
+/// Applique les masques actifs au contenu déjà dessiné dans la couche isolée courante :
+/// leur couverture combinée (Add, Subtract, Intersect, inversion, opacité) est composée en
+/// `DestIn` (`01-concepts-fondamentaux.md` §5).
+fn apply_masks(
+    scene: &mut Scene,
+    masks: &[Mask],
+    t: f64,
+    tempo: Option<&Tempo>,
+    layer_affine: Affine,
+    base: Affine,
+    bounds: &Rect,
+) {
+    let white = peniko::Color::WHITE;
+    scene.push_layer(Fill::NonZero, compose(Compose::DestIn), 1.0, base, bounds);
+    if kinetik_core::mask::starts_full(masks) {
+        scene.fill(Fill::NonZero, base, white, None, bounds);
+    }
+    for m in masks.iter().filter(|m| m.mode != MaskMode::None) {
+        let op = (kinetik_anim::value_at(&m.opacity, t, tempo) / 100.0).clamp(0.0, 1.0) as f32;
+        let path = kinetik_shapes::to_bez_path(&kinetik_anim::value_at(&m.path, t, tempo));
+        let mode = match m.mode {
+            MaskMode::Add | MaskMode::None => Compose::SrcOver,
+            MaskMode::Subtract => Compose::DestOut,
+            MaskMode::Intersect => Compose::DestIn,
+        };
+        scene.push_layer(Fill::NonZero, compose(mode), op, base, bounds);
+        if m.inverted {
+            scene.fill(Fill::NonZero, base, white, None, bounds);
+            scene.push_layer(Fill::NonZero, compose(Compose::DestOut), 1.0, base, bounds);
+            scene.fill(Fill::NonZero, layer_affine, white, None, &path);
+            scene.pop_layer();
+        } else {
+            scene.fill(Fill::NonZero, layer_affine, white, None, &path);
+        }
+        scene.pop_layer();
+    }
+    scene.pop_layer();
+}
+
 fn comp_rect(comp: &Composition) -> Rect {
     Rect::new(0.0, 0.0, f64::from(comp.size.0), f64::from(comp.size.1))
 }
@@ -126,7 +172,8 @@ fn build_comp(
             continue;
         }
         let affine = base * affine_from_mat4(*matrix);
-        let isolated = opacity < 1.0 || layer.blend != BlendMode::Normal;
+        let masked = layer.masks.iter().any(|m| m.mode != MaskMode::None);
+        let isolated = opacity < 1.0 || layer.blend != BlendMode::Normal || masked;
         if isolated {
             scene.push_layer(
                 Fill::NonZero,
@@ -163,6 +210,9 @@ fn build_comp(
                 }
             }
             _ => {}
+        }
+        if masked {
+            apply_masks(scene, &layer.masks, local_t, tempo, affine, base, &bounds);
         }
         if isolated {
             scene.pop_layer();

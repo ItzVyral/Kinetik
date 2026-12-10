@@ -126,6 +126,13 @@ fn groups() {
     golden("groups", "tests/golden/groups.kinetik", 0.0);
 }
 
+/// Masques (`01-concepts-fondamentaux.md` §5) : Add animé à mi-course, Subtract, Intersect,
+/// opacité et inversion.
+#[test]
+fn masks() {
+    golden("masks", "tests/golden/masks.kinetik", 0.25);
+}
+
 #[test]
 fn layers() {
     golden("layers", "tests/golden/layers.kinetik", 0.0);
