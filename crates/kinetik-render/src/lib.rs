@@ -10,7 +10,8 @@ mod text;
 
 pub use gpu::{GpuError, GpuRenderer};
 pub use image::{Image, max_abs_diff, ssim};
-pub use scene::{build_scene, to_peniko};
+pub use scene::{build_scene, layer_bounds, to_peniko};
+pub use vello::kurbo;
 /// wgpu tel que l'utilise Vello (même version que celle d'eframe/egui-wgpu).
 pub use vello::wgpu;
 
@@ -109,6 +110,23 @@ impl Renderer {
         Ok(self
             .gpu
             .render_to_view(&scene, view, comp.size.0, comp.size.1)?)
+    }
+
+    /// Boîtes englobantes des calques de `comp_id` à `t`, dans le repère de chaque calque
+    /// (cf. [`layer_bounds`]).
+    pub fn layer_bounds(
+        &mut self,
+        project: &Project,
+        comp_id: &str,
+        t: f64,
+    ) -> Vec<Option<kurbo::Rect>> {
+        let Some(comp) = project.comp(comp_id) else {
+            return Vec::new();
+        };
+        comp.layers
+            .iter()
+            .map(|l| layer_bounds(project, comp, l, t, &mut self.fonts))
+            .collect()
     }
 
     /// Caractères sans glyphe dans aucune police (« tofu ») rencontrés depuis la création.

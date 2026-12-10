@@ -170,6 +170,63 @@ fn build_comp(
     }
 }
 
+/// Boîte englobante d'un calque à l'instant de comp `t`, dans le repère **du calque** (avant son
+/// transform) : poignées et sélection du viewer. `None` pour un calque sans contenu dessiné
+/// (nul, audio…).
+pub fn layer_bounds(
+    project: &Project,
+    comp: &Composition,
+    layer: &Layer,
+    t: f64,
+    fonts: &mut FontDb,
+) -> Option<Rect> {
+    use vello::kurbo::Shape as _;
+    let tempo = comp.tempo.as_ref();
+    let local_t = layer.local_time(t, tempo);
+    match &layer.kind {
+        LayerKind::Solid(solid) => {
+            let (w, h) = solid.size.unwrap_or(comp.size);
+            Some(Rect::new(0.0, 0.0, f64::from(w), f64::from(h)))
+        }
+        LayerKind::Comp(id) => project.comps.get(id).map(comp_rect),
+        LayerKind::Shape(shape) => evaluate_shape(shape, local_t, tempo)
+            .iter()
+            .map(|op| {
+                let r = (op.transform * op.path.clone()).bounding_box();
+                match &op.style {
+                    PaintStyle::Stroke(s) => {
+                        let scale = op.transform.as_coeffs();
+                        let k = (scale[0] * scale[3] - scale[1] * scale[2]).abs().sqrt();
+                        r.inflate(s.width * k / 2.0, s.width * k / 2.0)
+                    }
+                    PaintStyle::Fill(_) => r,
+                }
+            })
+            .reduce(|a, b| a.union(b)),
+        LayerKind::Text(text) => {
+            let size = kinetik_anim::value_at(&text.size, local_t, tempo);
+            if size <= 0.0 || text.text.is_empty() {
+                return None;
+            }
+            let style = kinetik_text::TextStyle {
+                text: &text.text,
+                font: &text.font,
+                weight: text.weight,
+                italic: text.italic,
+                size,
+                tracking: kinetik_anim::value_at(&text.tracking, local_t, tempo),
+                leading: text.leading,
+                align: text.align,
+                vertical: text.vertical,
+                box_size: text.box_size,
+            };
+            let b = kinetik_text::layout_text(fonts, &style).bounds();
+            Some(Rect::new(b.x0, b.y0, b.x1, b.y1))
+        }
+        _ => None,
+    }
+}
+
 /// Scène Vello de `comp` à l'instant `t` (temps de comp, s), fond de comp compris. Les
 /// caractères sans glyphe rencontrés sont ajoutés à `missing` (sans doublon).
 pub fn build_scene(
