@@ -5,6 +5,7 @@
 //! kinetik-cli render projet.kinetik -o video.mp4
 //! kinetik-cli render projet.kinetik --alpha -o incrustation.mov   # ProRes 4444 + alpha
 //! kinetik-cli render projet.kinetik --depth 16 -o rendu/img_####.png
+//! kinetik-cli render projet.kinetik -o animation.json                # Lottie
 //! kinetik-cli info projet.kinetik
 //! ```
 
@@ -30,12 +31,12 @@ struct Cli {
 #[derive(Subcommand, Debug)]
 enum Cmd {
     /// Rend une image (.png), une séquence (.png avec des #) ou une vidéo (.mp4 H.264,
-    /// .mov ProRes 4444, .webm VP9, .gif) d'une composition.
+    /// .mov ProRes 4444, .webm VP9, .gif) ou une animation Lottie (.json) d'une composition.
     Render {
         /// Projet .kinetik.
         project: PathBuf,
         /// Fichier de sortie : .png (une image ; avec des # : une séquence, `img_####.png`),
-        /// .mp4, .mov, .webm ou .gif (toute la composition).
+        /// .mp4, .mov, .webm ou .gif (toute la composition), .json (Lottie).
         #[arg(short, long)]
         output: PathBuf,
         /// Composition à rendre (par défaut : la seule du projet, sinon « main »).
@@ -258,6 +259,26 @@ fn render_output(
     } else {
         project
     };
+    if ext == "json" {
+        if frame.is_some() {
+            return Err("--frame ne s'utilise qu'avec une image .png".into());
+        }
+        let comp = project.comp(id).ok_or("composition introuvable")?;
+        let export = renderer.with_expression_hook(project, comp, |fonts, hook| {
+            kinetik_export::export_lottie(project, id, fonts, hook)
+        })?;
+        let text = serde_json::to_string(&export.json).map_err(|e| e.to_string())?;
+        std::fs::write(output, &text).map_err(|e| format!("{} : {e}", output.display()))?;
+        for w in &export.warnings {
+            eprintln!("attention : Lottie : {w}");
+        }
+        eprintln!(
+            "{} : Lottie « {id} », {} Kio",
+            output.display(),
+            text.len().div_ceil(1024)
+        );
+        return Ok(());
+    }
     let sequence = kinetik_export::sequence_path(output, 0).is_some();
     if ext == "png" && !sequence {
         if opts.depth == 16 {
@@ -325,7 +346,7 @@ fn render_output(
     let Some(codec) = codec else {
         return Err(format!(
             "format de sortie non pris en charge : « .{ext} » \
-             (attendu .png, .mp4, .mov, .webm ou .gif)"
+             (attendu .png, .mp4, .mov, .webm, .gif ou .json)"
         ));
     };
     let mut settings = VideoSettings::new(w, h, c.fps);
