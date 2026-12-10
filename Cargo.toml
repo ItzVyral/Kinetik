@@ -31,7 +31,7 @@ i_overlay = "9"
 # Import SVG (sans texte : pas de polices à charger).
 usvg = { version = "0.51", default-features = false }
 # Expressions : QuickJS, et oxc pour réécrire les opérateurs sur tableaux (`value + [0, 10]`).
-rquickjs = "0.15"
+rquickjs = { version = "0.15", features = ["parallel"] }
 oxc_allocator = "0.162"
 oxc_ast = "0.162"
 oxc_ast_visit = "0.162"

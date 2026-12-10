@@ -34,7 +34,7 @@ fn comp() -> Composition {
 }
 
 fn eval(engine: &Engine, layer: usize, path: &str, t: f64, code: &str) -> ExprValue {
-    let c = Rc::new(comp());
+    let c = Arc::new(comp());
     let tempo = c.tempo;
     let l = &c.layers[layer];
     let v = property_value(l, path, l.local_time(t, tempo.as_ref()), tempo.as_ref()).unwrap();
@@ -43,7 +43,7 @@ fn eval(engine: &Engine, layer: usize, path: &str, t: f64, code: &str) -> ExprVa
         layer,
         path: path.into(),
         time: t,
-        audio: Some(Rc::new(AudioEnvelopes::new(
+        audio: Some(Arc::new(AudioEnvelopes::new(
             0.5,
             0.0,
             &[0.0, 2.0, 4.0],
@@ -177,7 +177,7 @@ fn comp_markers_keys_and_music() {
 #[test]
 fn errors_are_reported() {
     let e = Engine::new().unwrap();
-    let c = Rc::new(comp());
+    let c = Arc::new(comp());
     let scope = |path: &str| Scope {
         comp: c.clone(),
         layer: 0,

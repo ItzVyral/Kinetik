@@ -2090,7 +2090,9 @@ version = "0.1.0"
 dependencies = [
  "glam",
  "kinetik-anim",
+ "kinetik-audio",
  "kinetik-core",
+ "kinetik-expr",
  "kinetik-shapes",
  "kinetik-text",
  "pollster",

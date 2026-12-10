@@ -12,9 +12,8 @@ pub mod rewrite;
 use kinetik_anim::value_at;
 use kinetik_core::{Composition, Effect, Layer, Property, Tempo};
 use rquickjs::{Context, Ctx, Function, Object, Runtime, Value};
-use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Temps maximal d'une évaluation.
@@ -98,11 +97,11 @@ impl AudioEnvelopes {
 /// Contexte d'une évaluation : instantané de la comp, calque et propriété, temps de comp.
 #[derive(Debug, Clone)]
 pub struct Scope {
-    pub comp: Rc<Composition>,
+    pub comp: Arc<Composition>,
     pub layer: usize,
     pub path: String,
     pub time: f64,
-    pub audio: Option<Rc<AudioEnvelopes>>,
+    pub audio: Option<Arc<AudioEnvelopes>>,
 }
 
 /// Valeur de la propriété `path` d'un calque au temps **local** `t` (avant expression).
@@ -210,9 +209,9 @@ fn from_js(v: &Value<'_>) -> Option<ExprValue> {
 pub struct Engine {
     _runtime: Runtime,
     context: Context,
-    scope: Rc<RefCell<Option<Scope>>>,
-    started: Rc<Cell<Instant>>,
-    cache: RefCell<HashMap<String, Result<String, String>>>,
+    scope: Arc<Mutex<Option<Scope>>>,
+    started: Arc<Mutex<Instant>>,
+    cache: Mutex<HashMap<String, Result<String, String>>>,
 }
 
 impl std::fmt::Debug for Engine {
@@ -260,13 +259,13 @@ impl Engine {
         let runtime = Runtime::new().map_err(|e| e.to_string())?;
         runtime.set_memory_limit(MEMORY_LIMIT);
         runtime.set_max_stack_size(1 << 20);
-        let started = Rc::new(Cell::new(Instant::now()));
+        let started = Arc::new(Mutex::new(Instant::now()));
         let deadline = started.clone();
         runtime.set_interrupt_handler(Some(Box::new(move || {
-            deadline.get().elapsed() > TIME_LIMIT
+            deadline.lock().is_ok_and(|d| d.elapsed() > TIME_LIMIT)
         })));
         let context = Context::full(&runtime).map_err(|e| e.to_string())?;
-        let scope: Rc<RefCell<Option<Scope>>> = Rc::new(RefCell::new(None));
+        let scope: Arc<Mutex<Option<Scope>>> = Arc::new(Mutex::new(None));
         context.with(|ctx| -> Result<(), String> {
             let g = ctx.globals();
             let err = |e: rquickjs::Error| e.to_string();
@@ -275,9 +274,9 @@ impl Engine {
                 "$valueAtRaw",
                 Function::new(ctx.clone(), move |t: f64| {
                     let v = s
-                        .borrow()
-                        .as_ref()
-                        .map(|sc| host_value(sc, sc.layer, &sc.path, t));
+                        .lock()
+                        .ok()
+                        .and_then(|g| g.as_ref().map(|sc| host_value(sc, sc.layer, &sc.path, t)));
                     raw(v)
                 })
                 .map_err(err)?,
@@ -288,9 +287,9 @@ impl Engine {
                 "$layerPropRaw",
                 Function::new(ctx.clone(), move |i: f64, path: String, t: f64| {
                     let v = s
-                        .borrow()
-                        .as_ref()
-                        .map(|sc| host_value(sc, i as usize, &path, t));
+                        .lock()
+                        .ok()
+                        .and_then(|g| g.as_ref().map(|sc| host_value(sc, i as usize, &path, t)));
                     raw(v)
                 })
                 .map_err(err)?,
@@ -302,10 +301,9 @@ impl Engine {
                 Function::new(
                     ctx.clone(),
                     move |i: f64, name: String, _param: String, t: f64| {
-                        let v = s
-                            .borrow()
-                            .as_ref()
-                            .map(|sc| host_effect(sc, i as usize, &name, t));
+                        let v = s.lock().ok().and_then(|g| {
+                            g.as_ref().map(|sc| host_effect(sc, i as usize, &name, t))
+                        });
                         raw(v)
                     },
                 )
@@ -316,9 +314,12 @@ impl Engine {
             g.set(
                 "$audio",
                 Function::new(ctx.clone(), move |band: String, t: f64| {
-                    s.borrow()
-                        .as_ref()
-                        .and_then(|sc| sc.audio.as_ref().map(|a| a.amp(&band, t)))
+                    s.lock()
+                        .ok()
+                        .and_then(|g| {
+                            g.as_ref()
+                                .and_then(|sc| sc.audio.as_ref().map(|a| a.amp(&band, t)))
+                        })
                         .unwrap_or(0.0)
                 })
                 .map_err(err)?,
@@ -334,7 +335,7 @@ impl Engine {
             context,
             scope,
             started,
-            cache: RefCell::new(HashMap::new()),
+            cache: Mutex::new(HashMap::new()),
         })
     }
 
@@ -347,7 +348,8 @@ impl Engine {
     ) -> Result<ExprValue, String> {
         let rewritten = self
             .cache
-            .borrow_mut()
+            .lock()
+            .map_err(|_| "cache des expressions".to_owned())?
             .entry(code.to_owned())
             .or_insert_with(|| rewrite::rewrite(code))
             .clone()?;
@@ -356,8 +358,12 @@ impl Engine {
         let tempo = comp.tempo.as_ref();
         let keys = property_keys(layer, &scope.path, tempo);
         let (time, path, layer_index) = (scope.time, scope.path.clone(), scope.layer);
-        *self.scope.borrow_mut() = Some(scope);
-        self.started.set(Instant::now());
+        if let Ok(mut g) = self.scope.lock() {
+            *g = Some(scope);
+        }
+        if let Ok(mut g) = self.started.lock() {
+            *g = Instant::now();
+        }
         let result = self.context.with(|ctx| -> Result<ExprValue, String> {
             let js = |e: rquickjs::Error| exception(&ctx, e);
             let g = ctx.globals();
@@ -414,7 +420,9 @@ impl Engine {
                 .map_err(js)?;
             from_js(&out).ok_or_else(|| "résultat non numérique".to_owned())
         });
-        *self.scope.borrow_mut() = None;
+        if let Ok(mut g) = self.scope.lock() {
+            *g = None;
+        }
         result
     }
 }
