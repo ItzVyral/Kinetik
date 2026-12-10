@@ -175,6 +175,21 @@ Docs : `docs/engine/format-projet.md` (métrage), `docs/after-effects/01-concept
 - [ ] Pile d'effets réordonnable, bypass, presets d'effets sauvegardables.
 **Acceptation :** reproduire tous les effets de la référence Instagram de l'edit 16:9 avec des effets natifs, sans copies de calques.
 
+## Phase 18 — Synchro musicale avancée (le différenciateur)
+Docs : `docs/engine/audio-sync.md`
+- [ ] ⭐ Montage automatique sur le rythme : clips choisis, coupes posées sur les temps selon l'énergie.
+- [ ] ⭐ Frappes séparées (kick, caisse claire, hi-hat, basse, voix) en pistes de marqueurs, et `onKick()`, `onSnare()`… dans les expressions.
+- [ ] ⭐ Séparation des pistes (voix, batterie, basse) intégrée.
+- [ ] ⭐ Tempo variable et carte de tempo éditable (« her » : 143 détecté au lieu de 144 BPM).
+- [ ] Structure détectée et nommée : couplet, refrain, drop, pont.
+- [ ] Paroles synchronisées : import LRC ou alignement automatique voix/texte.
+- [ ] Magnétisme sur les frappes, coupes suggérées.
+- [ ] « Remplir sur le temps » : dupliquer un effet sur chaque frappe d'un type.
+- [ ] Courbe d'énergie qui pilote l'intensité des effets.
+- [ ] Mixage audio : volume, fondus, ducking, plusieurs pistes, filtres et reverb.
+- [ ] Export de la carte rythmique vers d'autres logiciels.
+**Acceptation :** à partir d'une musique et de 30 clips, un montage calé sur les frappes en moins d'une minute, retouchable ensuite.
+
 ---
 
 ## Journal des décisions
