@@ -9,7 +9,7 @@
 use crate::canvas::Canvas;
 use crate::project::{Plane, Projected, Projection, depth_order};
 use crate::text::{TextCtx, draw_text};
-use kinetik_anim::{active_camera, evaluate_transform, world_matrices};
+use kinetik_anim::{active_camera, evaluate_transform, world_matrices, world_matrices_with};
 use kinetik_core::{
     BlendMode, BlurDimensions, Color, Composition, EchoOperator, Effect, FillRule, Gradient, Layer,
     LayerKind, LineJoin, Mask, MaskMode, MatteMode, Project, Tempo,
@@ -309,9 +309,9 @@ fn build_comp(
     depth: u32,
 ) {
     let blurs = |l: &Layer| delta != 0.0 && l.switches.motion_blur;
-    let world_now = world_matrices(comp, t);
+    let world_now = world_matrices_with(comp, t, ctx.hook);
     let world_later = if comp.layers.iter().any(blurs) {
-        world_matrices(comp, t + delta)
+        world_matrices_with(comp, t + delta, ctx.hook)
     } else {
         world_now.clone()
     };
@@ -1031,8 +1031,24 @@ fn draw_one(
 ) {
     let tempo = cx.comp.tempo.as_ref();
     let local_t = layer.local_time(cx.layer_time(layer), tempo);
-    let opacity =
-        (evaluate_transform(&layer.transform, local_t, tempo).opacity / 100.0).clamp(0.0, 1.0);
+    let evaluated = match ctx
+        .hook
+        .filter(|_| layer.expressions.contains_key("transform.opacity"))
+    {
+        // Expression d'opacité : évaluée avec le calque (retrouvé dans sa comp).
+        Some(hook) => cx
+            .comp
+            .layers
+            .iter()
+            .position(|l| std::ptr::eq(l, layer))
+            .map(|i| kinetik_anim::layer_transform(cx.comp, i, cx.layer_time(layer), Some(hook))),
+        None => None,
+    };
+    let opacity = (evaluated
+        .unwrap_or_else(|| evaluate_transform(&layer.transform, local_t, tempo))
+        .opacity
+        / 100.0)
+        .clamp(0.0, 1.0);
     if opacity <= 0.0 {
         return;
     }
@@ -1718,7 +1734,7 @@ pub fn build_scene(
     fonts: &mut FontDb,
     missing: &mut Vec<char>,
 ) -> Frame {
-    build_scene_at(project, comp, t, 0.0, fonts, missing)
+    build_scene_at(project, comp, t, 0.0, fonts, missing, None)
 }
 
 /// Sous-image de motion blur : comme [`build_scene`], les calques dont le switch motion blur est
@@ -1730,6 +1746,7 @@ pub fn build_scene_at(
     delta: f64,
     fonts: &mut FontDb,
     missing: &mut Vec<char>,
+    hook: Option<&dyn kinetik_anim::TransformHook>,
 ) -> Frame {
     let mut scene = Scene::new();
     let mut offscreen = Vec::new();
@@ -1738,6 +1755,7 @@ pub fn build_scene_at(
         missing,
         offscreen: &mut offscreen,
         out: comp_rect(comp),
+        hook,
     };
     // Le fond fait partie de la composition (les modes de fusion s'y appliquent, comme sur le
     // fond d'une page dans la référence ; un Stencil le découpe aussi).

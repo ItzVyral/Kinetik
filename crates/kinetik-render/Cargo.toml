@@ -11,6 +11,8 @@ authors.workspace = true
 [dependencies]
 glam.workspace = true
 kinetik-anim.workspace = true
+kinetik-audio.workspace = true
+kinetik-expr.workspace = true
 kinetik-core.workspace = true
 kinetik-shapes.workspace = true
 pollster.workspace = true

@@ -24,6 +24,8 @@ pub(crate) struct TextCtx<'a> {
     pub offscreen: &'a mut Vec<crate::scene::Offscreen>,
     /// Rectangle de sortie (comp racine).
     pub out: vello::kurbo::Rect,
+    /// Expressions des transforms.
+    pub hook: Option<&'a dyn kinetik_anim::TransformHook>,
 }
 
 fn affine(m: DMat3) -> Affine {
