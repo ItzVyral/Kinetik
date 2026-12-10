@@ -146,6 +146,13 @@ fn grain() {
     golden("grain", "tests/golden/grain.kinetik", 0.0);
 }
 
+/// Calques 3D : caméra à deux nœuds, sol en perspective (grille, dégradé radial exact par
+/// pixel), cartes debout triées en profondeur, titre 2D par-dessus.
+#[test]
+fn three_d() {
+    golden("3d", "tests/golden/3d.kinetik", 0.0);
+}
+
 #[test]
 fn layers() {
     golden("layers", "tests/golden/layers.kinetik", 0.0);
