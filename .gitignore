@@ -24,3 +24,6 @@ packaging/arch/pkg/
 packaging/arch/src/
 packaging/arch/kinetik-git/
 packaging/arch/*.pkg.tar.*
+
+# Extrait audio de la référence (non versionné, droits) : à placer à côté de night-dancer.kinetik
+examples/night-dancer.m4a
