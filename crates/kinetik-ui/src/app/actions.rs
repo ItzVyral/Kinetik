@@ -10,6 +10,7 @@ pub enum Action {
     Save,
     SaveAs,
     Export,
+    RenderQueue,
     CompSettings,
     Undo,
     Redo,
@@ -86,6 +87,7 @@ impl Action {
         Action::Save,
         Action::SaveAs,
         Action::Export,
+        Action::RenderQueue,
         Action::CompSettings,
         Action::ImportAudio,
         Action::ImportSvg,
@@ -151,7 +153,8 @@ impl Action {
             Action::Open => "Ouvrir…",
             Action::Save => "Enregistrer",
             Action::SaveAs => "Enregistrer sous…",
-            Action::Export => "Exporter la vidéo…",
+            Action::Export => "Ajouter à la file de rendu",
+            Action::RenderQueue => "File d'attente de rendu",
             Action::CompSettings => "Réglages de la composition",
             Action::Undo => "Annuler",
             Action::Redo => "Rétablir",
@@ -220,6 +223,7 @@ impl Action {
             Action::Save => ks(CTRL, Key::S),
             Action::SaveAs => ks(CTRL.plus(SHIFT), Key::S),
             Action::Export => ks(CTRL, Key::M),
+            Action::RenderQueue => ks(CTRL.plus(ALT), Key::Num0),
             Action::CompSettings => ks(CTRL, Key::K),
             Action::Undo => ks(CTRL, Key::Z),
             Action::Redo => ks(CTRL.plus(SHIFT), Key::Z),
@@ -303,6 +307,7 @@ impl Action {
                 | Action::SaveAs
                 | Action::Open
                 | Action::Export
+                | Action::RenderQueue
                 | Action::Palette
                 | Action::NewProject
         )

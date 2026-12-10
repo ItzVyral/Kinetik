@@ -97,7 +97,8 @@ pub struct State {
     /// Assistant paroles → animation (ouvert si présent).
     pub assistant: Option<assistant::Form>,
     status: Option<(String, Instant)>,
-    export: Option<export::ExportJob>,
+    /// File d'attente de rendu (Ctrl+M).
+    pub queue: export::RenderQueue,
     autosave: Autosave,
     /// Dernière touche simple et son instant (doubles frappes UU, LL).
     last_key: Option<(egui::Key, Instant)>,
@@ -187,7 +188,7 @@ impl State {
             comp_settings: false,
             assistant: None,
             status: None,
-            export: None,
+            queue: export::RenderQueue::default(),
             autosave: Autosave::new(Autosave::default_dir()),
             last_key: None,
             preview: None,
@@ -660,7 +661,7 @@ impl eframe::App for KinetikApp {
         s.advance_playback();
         s.perf.frame(s.playing);
         if s.playing
-            || s.export.is_some()
+            || s.queue.busy()
             || s.music
                 .as_ref()
                 .is_some_and(|m| m.is_loading() || m.is_analyzing())
@@ -680,6 +681,7 @@ impl eframe::App for KinetikApp {
             });
         panels::windows(&ctx, s);
         assistant::window(&ctx, s);
+        export::window(&ctx, s);
         palette_window(&ctx, s);
         while let Some(a) = (!s.pending.is_empty()).then(|| s.pending.remove(0)) {
             s.run(a, &ctx);
@@ -722,6 +724,7 @@ fn menus(ui: &mut egui::Ui, s: &mut State, dock: &mut DockState<Tab>) {
             menu_item(ui, s, Action::ImportSvg);
             menu_item(ui, s, Action::Assistant);
             menu_item(ui, s, Action::Export);
+            menu_item(ui, s, Action::RenderQueue);
         });
         ui.menu_button("Édition", |ui| {
             let undo = format!("Annuler {}", s.doc.history.undo_label().unwrap_or(""));
@@ -859,14 +862,16 @@ fn status_bar(ui: &mut egui::Ui, s: &mut State) {
                 ui.colored_label(egui::Color32::from_rgb(255, 120, 80), e);
             }
         }
-        if let Some(job) = &s.export {
+        if let Some(p) = s.queue.progress() {
             ui.separator();
             ui.add(
-                egui::ProgressBar::new(job.progress())
+                egui::ProgressBar::new(p)
                     .desired_width(160.0)
                     .show_percentage(),
             );
-            ui.label("Export");
+            if ui.link("Rendu").clicked() {
+                s.queue.open = true;
+            }
         }
         if let Some((msg, at)) = &s.status
             && at.elapsed().as_secs() < 8
@@ -958,12 +963,7 @@ impl State {
                 ));
             }
         }
-        if let Some(job) = self.export.as_mut()
-            && let Some(done) = job.poll()
-        {
-            self.export = None;
-            self.set_status(done);
-        }
+        export::poll(self);
         match self.autosave.tick(&self.doc) {
             Ok(Some(p)) => self.set_status(format!("Sauvegarde automatique : {}", p.display())),
             Err(e) => self.set_status(format!("Sauvegarde automatique impossible : {e}")),
@@ -1287,11 +1287,8 @@ impl State {
             Action::Open => self.open_dialog(),
             Action::Save => self.save(false),
             Action::SaveAs => self.save(true),
-            Action::Export => {
-                if self.export.is_none() {
-                    self.export = export::ExportJob::start(self);
-                }
-            }
+            Action::Export => export::add_active_comp(self),
+            Action::RenderQueue => self.queue.open = true,
             Action::CompSettings => self.comp_settings = true,
             Action::Assistant => self.assistant = Some(assistant::Form::default()),
             Action::Undo => {
