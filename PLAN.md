@@ -51,11 +51,11 @@ Docs : `docs/engine/audio-sync.md` (**lire les « leçons apprises »**)
 
 ## Phase 5 — Application : viewer, timeline, propriétés
 Docs : `08-interface-et-raccourcis.md`, `03-graph-editor-easing.md`
-- [ ] Fenêtre eframe (wgpu), thème sombre, panneaux ancrables (egui_dock) : Projet, Viewer, Timeline, Propriétés, Presets.
-- [ ] Viewer : zoom/pan, poignées de transform, édition de chemins (plume), safe zones, rendu Vello partagé.
-- [ ] Timeline : calques, switches, parentage (pick whip), propriétés dépliables, keyframes ◆ (créer, déplacer, sélection multiple, copier-coller), forme d'onde, **règle mesures/temps**, **magnétisme 1/16**, marqueurs.
-- [ ] Graph editor (valeur + vitesse, poignées d'influence), Easy Ease F9, bibliothèque de courbes.
-- [ ] Lecture temps réel avec cache d'images, scrubbing audio, annuler/rétablir, autosave, palette de commandes (Ctrl+P), raccourcis AE.
+- [x] Fenêtre eframe (wgpu), thème sombre, panneaux ancrables (egui_dock) : Projet, Viewer, Timeline, Propriétés, Presets.
+- [x] Viewer : zoom/pan, poignées de transform, édition de chemins (plume), safe zones, rendu Vello partagé.
+- [x] Timeline : calques, switches, parentage (pick whip), propriétés dépliables, keyframes ◆ (créer, déplacer, sélection multiple, copier-coller), forme d'onde, **règle mesures/temps**, **magnétisme 1/16**, marqueurs.
+- [x] Graph editor (valeur + vitesse, poignées d'influence), Easy Ease F9, bibliothèque de courbes.
+- [x] Lecture temps réel avec cache d'images, scrubbing audio, annuler/rétablir, autosave, palette de commandes (Ctrl+P), raccourcis AE.
 **Acceptation :** depuis zéro, en moins de 10 minutes dans l'application, on crée un texte avec le preset Rise calé sur la musique, un zigzag avec Trim Paths, et on exporte. Lecture fluide à 60 img/s en 1080p.
 
 ## Phase 6 — Test d'acceptation majeur : reproduire la vidéo de référence
@@ -145,3 +145,11 @@ _(à compléter pendant l'exécution : date, décision, raison)_
 - **2026-12-10 — Export avec audio.** `-ss` avant `-i` (exact à l'échantillon pour l'audio), `adelay` si l'audio commence après la vidéo, `apad` + `atrim` à la durée exacte, `afade`, AAC 320 kb/s 48 kHz ; l'amorçage AAC est porté par la liste d'éditions MP4. Clic retrouvé à < 1 ms après aller-retour.
 - **2026-12-10 — Sync report.** `kinetik-cli sync-report` : énergie de mouvement (écart absolu moyen de luminance, images réduites à 192×108), histogramme des hausses par phase sur 8 cases centrées. Tempo lu dans le projet ou donné par `--bpm`/`--first-beat`.
 - **2026-12-10 — Acceptation phase 4.** NIGHT DANCER analysé en 0,6 s : 117,00 BPM, mesure 37 (refrain) à 74,037 s (3 ms de 74,040), section à 92,498 s, écart médian des attaques à la grille 1,6 ms. Export du refrain (Kinetic hit + Pop) avec audio : pic dominant en phase 0 (92 %). Test de bout en bout (`crates/kinetik-cli/tests/sync.rs`) : pic en phase 0 et audio exporté sur la grille à 5 ms près. 251 tests verts, clippy propre.
+- **2026-12-10 — Rendu dans l'interface.** eframe 0.38 / egui_dock 0.23 sur wgpu 30, le même que Vello : un seul périphérique, Vello écrit directement dans une texture `Rgba8Unorm` enregistrée auprès d'egui (pas de relecture CPU). Vulkan demandé avec les limites complètes de l'adaptateur (les défauts d'egui visent WebGL2 et privent Vello du stockage en compute).
+- **2026-12-10 — Cache d'images.** Textures GPU indexées par (révision du document, comp, taille, aperçu) et numéro d'image, LRU dans un budget de 1 Gio ; toute édition incrémente la révision. Les images en cache sont marquées sur la règle.
+- **2026-12-10 — Annuler/rétablir.** Instantanés du projet entier (quelques Ko en RON-structures) ; un geste (glisser une valeur, une keyframe, une barre) est une seule étape. Autosave toutes les 2 min dans `$XDG_DATA_HOME/kinetik/autosave` (10 copies).
+- **2026-12-10 — Édition musicale.** Avec un tempo, les keyframes créées dans l'interface sont stockées en beats, et les presets aussi (départ compté en beats depuis le début du calque). Magnétisme : 1/16 de temps, images, tête de lecture, keyframes, entrées/sorties, marqueurs, à 8 px. Mesures numérotées à partir de 1 sur la règle.
+- **2026-12-10 — Pick whip** sans compensation de la transformation du parent (comportement d'AE avec Maj).
+- **2026-12-10 — Polices de l'interface.** Polices d'egui + emoji monochromes (icônes), Zen Kaku Gothic New livrée en repli (noms japonais).
+- **2026-12-10 — Capture de contrôle.** `KINETIK_SCREENSHOT=f.png` (+ `_ACTIONS`, `_FRAMES`) exécute des actions, écrit la fenêtre et quitte ; lancé dans un sway headless (`WLR_BACKENDS=headless`) car un compositeur Wayland ne donne pas d'images à une fenêtre masquée.
+- **2026-12-10 — Acceptation phase 5.** Lecture d'une comp 1920×1080 à 60 img/s (Rise sur NIGHT DANCER + 今夜) : 59,7 img/s tenues, chaque image rendue hors cache (389 rendus, 1,1 ms de CPU par image), build release. Parcours texte + Rise sur le temps + zigzag Trim Paths + enregistrement + export H.264/AAC automatisé avec les opérations de l'interface (`crates/kinetik-ui/tests/acceptance.rs`, 3,7 s) ; interface vérifiée par captures. 273 tests verts, clippy propre.
