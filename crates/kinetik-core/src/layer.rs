@@ -31,6 +31,41 @@ pub enum BlendMode {
     Saturation,
     Color,
     Luminosity,
+    /// Le calque découpe tout ce qui est dessous selon son alpha (Stencil Alpha).
+    StencilAlpha,
+    /// Le calque perce tout ce qui est dessous selon son alpha (Silhouette Alpha).
+    SilhouetteAlpha,
+    /// Comme Stencil Alpha, avec la luminance du calque.
+    StencilLuma,
+    /// Comme Silhouette Alpha, avec la luminance du calque.
+    SilhouetteLuma,
+}
+
+/// Source d'un cache de piste (track matte).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum MatteMode {
+    /// Alpha du cache.
+    #[default]
+    Alpha,
+    AlphaInverted,
+    /// Luminance du cache (prémultipliée par son alpha : transparent = noir).
+    Luma,
+    LumaInverted,
+}
+
+/// Cache de piste d'un calque (`01-concepts-fondamentaux.md` §1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrackMatte {
+    #[serde(default, skip_serializing_if = "is_default_matte")]
+    pub mode: MatteMode,
+    /// Calque du cache ; absent : le calque juste au-dessus, qui n'est alors pas dessiné
+    /// lui-même (comportement classique d'AE).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer: Option<LayerId>,
+}
+
+fn is_default_matte(m: &MatteMode) -> bool {
+    *m == MatteMode::Alpha
 }
 
 fn is_default<T: Default + PartialEq>(v: &T) -> bool {
@@ -167,6 +202,9 @@ pub struct Layer {
     pub effects: Vec<Effect>,
     #[serde(default, skip_serializing_if = "is_default")]
     pub blend: BlendMode,
+    /// Cache de piste.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matte: Option<TrackMatte>,
     #[serde(default, skip_serializing_if = "is_default")]
     pub switches: Switches,
 }
@@ -189,6 +227,7 @@ impl Layer {
             parent: None,
             masks: Vec::new(),
             effects: Vec::new(),
+            matte: None,
             blend: BlendMode::Normal,
             switches: Switches::default(),
         }
