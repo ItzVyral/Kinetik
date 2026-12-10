@@ -7,7 +7,7 @@ pub mod png_io;
 
 pub use ffmpeg::{AudioTrack, Codec, FfmpegEncoder, FfmpegError, H264Settings, VideoSettings};
 pub use job::{
-    OutputOptions, OutputSize, PRESETS, Preset, RenderSummary, audio_track, find_preset,
+    OutputOptions, OutputSize, PRESETS, Preset, RenderSummary, STOPPED, audio_track, find_preset,
     render_comp,
 };
 pub use lottie::{LottieExport, export_lottie};

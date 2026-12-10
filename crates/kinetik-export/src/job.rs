@@ -10,6 +10,9 @@ use kinetik_core::{Composition, Project};
 use kinetik_render::Renderer;
 use std::path::{Path, PathBuf};
 
+/// Message d'un rendu interrompu par l'appelant.
+pub const STOPPED: &str = "rendu interrompu";
+
 /// Taille de sortie d'un format prédéfini.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutputSize {
@@ -204,14 +207,15 @@ pub fn audio_track(
 }
 
 /// Rend toute la composition `comp_id` vers `output` (format d'après l'extension).
-/// `progress(n, total)` est appelé après chaque image.
+/// `progress(n, total)` est appelé après chaque image ; il renvoie `false` pour interrompre le
+/// rendu (le fichier partiel reste sur le disque).
 pub fn render_comp(
     project: &Project,
     comp_id: &str,
     renderer: &mut Renderer,
     output: &Path,
     opts: &OutputOptions,
-    progress: &mut dyn FnMut(u64, u64),
+    progress: &mut dyn FnMut(u64, u64) -> bool,
 ) -> Result<RenderSummary, String> {
     let ext = extension(output);
     let codec = Codec::from_extension(&ext);
@@ -277,7 +281,9 @@ pub fn render_comp(
                 write_png(&path, &img)
             }
             .map_err(|e| e.to_string())?;
-            progress(n.unsigned_abs() + 1, total);
+            if !progress(n.unsigned_abs() + 1, total) {
+                return Err(STOPPED.into());
+            }
         }
         return Ok(RenderSummary {
             frames: total,
@@ -315,7 +321,10 @@ pub fn render_comp(
             .render(project, comp_id, comp.fps.frame_to_time(n))
             .map_err(|e| e.to_string())?;
         enc.write_frame(&img).map_err(|e| e.to_string())?;
-        progress(n.unsigned_abs() + 1, total);
+        if !progress(n.unsigned_abs() + 1, total) {
+            let _ = enc.finish(); // ferme le flux : ffmpeg termine le fichier partiel
+            return Err(STOPPED.into());
+        }
     }
     let frames = enc.finish().map_err(|e| e.to_string())?;
     Ok(RenderSummary {

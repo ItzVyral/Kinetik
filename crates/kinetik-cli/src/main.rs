@@ -281,6 +281,7 @@ fn render_output(
             if n % 30 == 0 || n == total {
                 eprint!("\rimage {n}/{total}");
             }
+            true
         })?;
     for w in &summary.warnings {
         eprintln!("attention : Lottie : {w}");
