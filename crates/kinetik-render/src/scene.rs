@@ -1801,6 +1801,8 @@ pub fn layer_bounds(
             Some(Rect::new(0.0, 0.0, f64::from(w), f64::from(h)))
         }
         LayerKind::Comp(id) => project.comps.get(id).map(comp_rect),
+        // Calque d'effets : la taille de la comp, comme un solide (AE).
+        LayerKind::Adjustment => Some(comp_rect(comp)),
         LayerKind::Footage(id) => {
             let (w, h) = footage_size(project, comp, id);
             Some(Rect::new(0.0, 0.0, f64::from(w), f64::from(h)))
