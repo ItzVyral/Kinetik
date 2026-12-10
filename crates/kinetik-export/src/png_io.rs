@@ -1,4 +1,4 @@
-//! Lecture/écriture PNG 8 bits RGBA (sRGB).
+//! Lecture/écriture PNG RGBA (sRGB) : 8 bits, et 16 bits pour les séquences de compositing.
 
 use kinetik_render::Image;
 use std::fmt;
@@ -40,7 +40,24 @@ impl std::error::Error for PngError {}
 
 /// Écrit une image en PNG RGBA 8 bits, marquée sRGB.
 pub fn write_png(path: impl AsRef<Path>, img: &Image) -> Result<(), PngError> {
-    let path = path.as_ref();
+    write_png_depth(path.as_ref(), img, false)
+}
+
+/// Écrit une image en PNG RGBA 16 bits, marquée sRGB (séquences pour le compositing). Chaque
+/// valeur 8 bits `v` devient `v × 257` : 0 et 255 restent exactement noir/blanc, opaque/vide.
+pub fn write_png16(path: impl AsRef<Path>, img: &Image) -> Result<(), PngError> {
+    write_png_depth(path.as_ref(), img, true)
+}
+
+/// Pixels RGBA 8 bits → RGBA 16 bits gros-boutiste (ordre des octets du PNG).
+pub fn widen16(pixels: &[u8]) -> Vec<u8> {
+    pixels
+        .iter()
+        .flat_map(|&v| (u16::from(v) * 257).to_be_bytes())
+        .collect()
+}
+
+fn write_png_depth(path: &Path, img: &Image, wide: bool) -> Result<(), PngError> {
     let enc_err = |e: png::EncodingError| PngError::Encode {
         path: path.to_owned(),
         message: e.to_string(),
@@ -51,10 +68,20 @@ pub fn write_png(path: impl AsRef<Path>, img: &Image) -> Result<(), PngError> {
     })?;
     let mut encoder = png::Encoder::new(BufWriter::new(file), img.width, img.height);
     encoder.set_color(png::ColorType::Rgba);
-    encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_depth(if wide {
+        png::BitDepth::Sixteen
+    } else {
+        png::BitDepth::Eight
+    });
     encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
     let mut writer = encoder.write_header().map_err(enc_err)?;
-    writer.write_image_data(&img.pixels).map_err(enc_err)?;
+    if wide {
+        writer
+            .write_image_data(&widen16(&img.pixels))
+            .map_err(enc_err)?;
+    } else {
+        writer.write_image_data(&img.pixels).map_err(enc_err)?;
+    }
     writer.finish().map_err(enc_err)
 }
 
