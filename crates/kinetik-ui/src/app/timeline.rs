@@ -18,6 +18,8 @@ const RULER_H: f32 = 30.0;
 const WAVE_H: f32 = 46.0;
 const LAYER_H: f32 = 22.0;
 const PROP_H: f32 = 20.0;
+/// En-têtes de colonnes au-dessus des calques (AE).
+const COLS_H: f32 = 18.0;
 
 /// État de la timeline.
 #[derive(Debug, Clone)]
@@ -32,6 +34,8 @@ pub struct TimelineState {
     pub filter: HashMap<LayerId, Vec<PropId>>,
     pub show_waveform: bool,
     pub graph: bool,
+    /// Temps sous le curseur au clic droit sur la règle.
+    menu_time: f64,
     drag: Option<Drag>,
 }
 
@@ -45,6 +49,7 @@ impl Default for TimelineState {
             filter: HashMap::new(),
             show_waveform: true,
             graph: false,
+            menu_time: 0.0,
             drag: None,
         }
     }
@@ -221,7 +226,7 @@ pub fn ui(ui: &mut egui::Ui, s: &mut State) {
 
     let show_wave =
         s.timeline.show_waveform && s.music.as_ref().is_some_and(|m| m.waveform.is_some());
-    let header_h = RULER_H + if show_wave { WAVE_H } else { 0.0 };
+    let header_h = RULER_H + if show_wave { WAVE_H } else { 0.0 } + COLS_H;
     let ruler_rect = Rect::from_min_max(
         Pos2::new(full.left() + LEFT, full.top()),
         Pos2::new(full.right(), full.top() + RULER_H),
@@ -277,6 +282,13 @@ pub fn ui(ui: &mut egui::Ui, s: &mut State) {
         Rect::from_min_max(
             full.min,
             Pos2::new(full.left() + LEFT, full.top() + header_h),
+        ),
+    );
+    columns(
+        ui,
+        Rect::from_min_max(
+            Pos2::new(full.left(), full.top() + header_h - COLS_H),
+            Pos2::new(full.right(), full.top() + header_h),
         ),
     );
     draw_ruler(ui, s, &comp, ruler_rect, sc);
@@ -341,6 +353,7 @@ pub fn ui(ui: &mut egui::Ui, s: &mut State) {
             Sense::click_and_drag(),
         );
         rows(ui, s, &comp, &all, left_rows, Some(tracks), sc);
+        bg.context_menu(|ui| super::context::comp_menu(ui, s));
         if bg.clicked() && !ui.input(|i| i.modifiers.shift) {
             s.doc.selection.keys.clear();
         }
@@ -474,6 +487,40 @@ fn header(ui: &mut egui::Ui, s: &mut State, rect: Rect) {
     );
 }
 
+/// Ligne des en-têtes de colonnes (AE : interrupteurs, n°, nom du calque, parent et lien).
+fn columns(ui: &mut egui::Ui, rect: Rect) {
+    let p = ui.painter_at(rect);
+    p.rect_filled(rect, 0.0, Color32::from_rgb(0x22, 0x22, 0x26));
+    p.hline(
+        rect.x_range(),
+        rect.bottom() - 0.5,
+        Stroke::new(1.0, Color32::from_black_alpha(160)),
+    );
+    let font = FontId::proportional(11.0);
+    let c = Color32::from_gray(150);
+    let y = rect.center().y;
+    for (x, text) in [
+        (22.0, "👁"),
+        (44.0, "⚫"),
+        (64.0, "🔒"),
+        (112.0, "#   Nom du calque"),
+        (272.0, "Parent et lien"),
+    ] {
+        p.text(
+            Pos2::new(rect.left() + x, y),
+            Align2::LEFT_CENTER,
+            text,
+            font.clone(),
+            c,
+        );
+    }
+    p.vline(
+        rect.left() + LEFT,
+        rect.y_range(),
+        Stroke::new(1.0, Color32::from_black_alpha(160)),
+    );
+}
+
 fn draw_ruler(ui: &mut egui::Ui, s: &mut State, comp: &Composition, rect: Rect, sc: Scale) {
     let p = ui.painter_at(rect);
     p.rect_filled(rect, 0.0, Color32::from_rgb(0x24, 0x24, 0x28));
@@ -563,6 +610,13 @@ fn draw_ruler(ui: &mut egui::Ui, s: &mut State, comp: &Composition, rect: Rect, 
             s.scrub_audio();
         }
     }
+    if r.secondary_clicked()
+        && let Some(pos) = r.interact_pointer_pos()
+    {
+        s.timeline.menu_time = sc.t(pos.x);
+    }
+    let t = s.timeline.menu_time;
+    r.context_menu(|ui| super::context::ruler_menu(ui, s, t));
 }
 
 fn draw_waveform(ui: &mut egui::Ui, s: &State, comp: &Composition, rect: Rect, sc: Scale) {
@@ -674,6 +728,7 @@ fn layer_left(ui: &mut egui::Ui, s: &mut State, comp: &Composition, i: usize, ro
     let mut select = false;
     let mut whip = false;
     let mut parent_change: Option<Option<LayerId>> = None;
+    let mut name_resp = None;
     ui.scope_builder(
         UiBuilder::new()
             .max_rect(row.shrink2(Vec2::new(16.0, 0.0)))
@@ -697,6 +752,7 @@ fn layer_left(ui: &mut egui::Ui, s: &mut State, comp: &Composition, i: usize, ro
             if r.clicked() {
                 select = true;
             }
+            name_resp = Some(r);
             // Pick whip (@) et liste des parents.
             let w = ui
                 .add(egui::Label::new("@").sense(Sense::drag()))
@@ -731,6 +787,9 @@ fn layer_left(ui: &mut egui::Ui, s: &mut State, comp: &Composition, i: usize, ro
                 });
         },
     );
+    if let Some(r) = name_resp {
+        r.context_menu(|ui| super::context::layer_menu(ui, s, i));
+    }
     if toggles != (l.switches.visible, l.switches.solo, l.switches.locked) {
         s.doc.edit("Switches du calque", |c| {
             if let Some(l) = c.layers.get_mut(i) {
@@ -857,6 +916,7 @@ fn layer_bar(
         if part != BarPart::Body && resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
         }
+        resp.context_menu(|ui| super::context::layer_menu(ui, s, i));
         if resp.clicked() {
             if ui.input(|i| i.modifiers.shift) {
                 s.doc.selection.layers.insert(i);
@@ -951,6 +1011,7 @@ fn prop_left(
     let mut select = false;
     let mut changed = false;
     let mut done = false;
+    let mut label_resp = None;
     ui.scope_builder(
         UiBuilder::new()
             .max_rect(
@@ -984,6 +1045,7 @@ fn prop_left(
                     .sense(Sense::click()),
             );
             select = label.clicked();
+            label_resp = Some(label);
             match kind {
                 PropKind::Scalar | PropKind::Vec2 => {
                     for v in &mut values {
@@ -1009,6 +1071,9 @@ fn prop_left(
             }
         },
     );
+    if let Some(r) = label_resp {
+        r.context_menu(|ui| super::context::prop_menu(ui, s, i, id, animated));
+    }
     let id = id.clone();
     if stopwatch {
         s.doc.edit("Chronomètre", |c| {
@@ -1118,6 +1183,12 @@ fn prop_keys(
         if resp.double_clicked() {
             s.seek(t);
         }
+        if resp.secondary_clicked() && !selected {
+            s.doc.selection.keys.clear();
+            s.doc.selection.keys.insert(key.clone());
+            s.doc.selection.prop = Some((i, id.clone()));
+        }
+        resp.context_menu(|ui| super::context::key_menu(ui, s));
         if resp.drag_started()
             && let Some(pos) = resp.interact_pointer_pos()
         {

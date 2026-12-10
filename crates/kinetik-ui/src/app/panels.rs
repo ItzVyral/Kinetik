@@ -16,27 +16,18 @@ pub fn project(ui: &mut egui::Ui, s: &mut State) {
         .map(|(id, c)| (id.clone(), c.name.clone()))
         .collect();
     for (id, name) in ids {
-        if ui
-            .selectable_label(s.doc.comp_id == id, format!("🎞 {name}"))
-            .clicked()
-            && s.doc.comp_id != id
-        {
-            s.doc.comp_id = id;
-            s.doc.selection.clear();
-            s.load_music();
+        let r = ui.selectable_label(s.doc.comp_id == id, format!("🎞 {name}"));
+        if r.clicked() {
+            s.open_comp(&id);
         }
+        if r.double_clicked() {
+            s.open_comp(&id);
+            s.comp_settings = true;
+        }
+        r.context_menu(|ui| super::context::project_comp_menu(ui, s, &id));
     }
     if ui.button("➕ Nouvelle composition").clicked() {
-        let n = s.doc.project.comps.len() + 1;
-        let id = format!("comp{n}");
-        s.doc.edit_project("Nouvelle composition", |p| {
-            let mut c = crate::doc::default_comp();
-            c.name = format!("Comp {n}");
-            p.comps.insert(id.clone(), c);
-        });
-        s.doc.comp_id = id;
-        s.doc.selection.clear();
-        s.comp_settings = true;
+        s.new_comp();
     }
     ui.separator();
     ui.heading("Médias");
@@ -74,6 +65,12 @@ pub fn project(ui: &mut egui::Ui, s: &mut State) {
             }
         }
     });
+    // Reste du panneau : clic droit = menu du projet.
+    let rest = ui.allocate_response(
+        ui.available_size().max(egui::vec2(10.0, 40.0)),
+        egui::Sense::click(),
+    );
+    rest.context_menu(|ui| super::context::project_menu(ui, s));
 }
 
 pub fn properties(ui: &mut egui::Ui, s: &mut State) {
