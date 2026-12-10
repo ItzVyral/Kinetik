@@ -11,6 +11,7 @@ mod graph;
 mod learn;
 mod ops;
 mod panels;
+mod segment;
 mod theme;
 mod timeline;
 mod viewer;
@@ -118,6 +119,10 @@ pub struct State {
     pub words: Option<learn::WordsForm>,
     /// Calque en cours de renommage (Entrée) et nom saisi.
     pub rename: Option<(usize, String)>,
+    /// Détourage (ou téléchargement du modèle) en cours.
+    pub segment: Option<segment::Job>,
+    /// Fenêtre « modèle de détourage absent ».
+    pub segment_prompt: bool,
     /// Espace de travail demandé (appliqué par l'application, qui possède la disposition).
     workspace: Option<workspace::Workspace>,
     status: Option<(String, Instant)>,
@@ -218,6 +223,8 @@ impl State {
             words: None,
             rename: None,
             workspace: None,
+            segment: None,
+            segment_prompt: false,
             status: None,
             queue: export::RenderQueue::default(),
             autosave: Autosave::new(Autosave::default_dir()),
@@ -774,6 +781,7 @@ impl eframe::App for KinetikApp {
         s.perf.frame(s.playing);
         if s.playing
             || s.queue.busy()
+            || s.segment.is_some()
             || s.music
                 .as_ref()
                 .is_some_and(|m| m.is_loading() || m.is_analyzing())
@@ -827,6 +835,7 @@ impl eframe::App for KinetikApp {
         panels::windows(&ctx, s);
         assistant::window(&ctx, s);
         learn::words_window(&ctx, s);
+        segment::window(&ctx, s);
         context::rename_window(&ctx, s);
         export::window(&ctx, s);
         palette_window(&ctx, s);
@@ -931,6 +940,7 @@ fn menus(ui: &mut egui::Ui, s: &mut State, dock: &mut DockState<Tab>) {
             ui.separator();
             context::effect_menu(ui, s);
             menu_item(ui, s, Action::ShowEffects);
+            menu_item(ui, s, Action::SegmentLayer);
             ui.separator();
             menu_item(ui, s, Action::Rename);
             ui.menu_button("Transformer", |ui| {
@@ -1098,6 +1108,23 @@ fn status_bar(ui: &mut egui::Ui, s: &mut State) {
                 ui.colored_label(egui::Color32::from_rgb(255, 120, 80), e);
             }
         }
+        if let Some(job) = &s.segment {
+            ui.separator();
+            let (done, total) = job.progress();
+            let text = if job.is_download() {
+                format!("Modèle : {done}/{total} Mo")
+            } else {
+                format!("Détourage : image {done}/{total}")
+            };
+            ui.add(
+                egui::ProgressBar::new(done as f32 / total.max(1) as f32)
+                    .desired_width(140.0)
+                    .text(text),
+            );
+            if ui.link("Annuler").clicked() {
+                segment::cancel(s);
+            }
+        }
         if let Some(p) = s.queue.progress() {
             ui.separator();
             ui.add(
@@ -1200,6 +1227,7 @@ impl State {
             }
         }
         export::poll(self);
+        segment::poll(self);
         match self.autosave.tick(&self.doc) {
             Ok(Some(p)) => self.set_status(format!("Sauvegarde automatique : {}", p.display())),
             Err(e) => self.set_status(format!("Sauvegarde automatique impossible : {e}")),
@@ -1830,6 +1858,10 @@ impl State {
                 self.set_status("Calque d'effets : ajoutez-lui des effets (menu Calque › Effet)");
             }
             Action::ShowEffects => self.reveal_effects(),
+            Action::SegmentLayer => match sel.first() {
+                Some(&i) => segment::start(self, i),
+                None => self.set_status("Sélectionnez un clip vidéo à détourer"),
+            },
             Action::ToolSelect => self.tool = Tool::Select,
             Action::ToolRotate => self.tool = Tool::Rotate,
             Action::ToolAnchor => self.tool = Tool::Anchor,

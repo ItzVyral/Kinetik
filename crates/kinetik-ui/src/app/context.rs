@@ -136,6 +136,20 @@ pub fn layer_menu(ui: &mut egui::Ui, s: &mut State, i: usize) {
         });
     }
     effect_menu(ui, s);
+    if matches!(layer.kind, LayerKind::Footage(_)) {
+        let busy = s.segment.is_some();
+        if ui
+            .add_enabled(!busy, egui::Button::new("Détourer le personnage (IA)…"))
+            .on_hover_text(
+                "Calcule un masque du personnage sur tout le plan (modèle local, en \
+                 arrière-plan) et ajoute une copie détourée au-dessus du clip.",
+            )
+            .clicked()
+        {
+            s.request(Action::SegmentLayer);
+            ui.close();
+        }
+    }
     ui.menu_button("Rythme", |ui| {
         menu_item(ui, s, Action::PulseBeat);
         menu_item(ui, s, Action::PulseBass);

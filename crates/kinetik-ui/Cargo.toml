@@ -24,6 +24,7 @@ kinetik-templates.workspace = true
 kinetik-io.workspace = true
 kinetik-audio.workspace = true
 kinetik-export.workspace = true
+kinetik-vision.workspace = true
 glam.workspace = true
 serde.workspace = true
 ron.workspace = true
