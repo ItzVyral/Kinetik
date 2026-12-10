@@ -1,0 +1,88 @@
+(
+  version: 1,
+  comps: {
+    "main": (
+      name: "Modes de fusion calculés sur le GPU (Linear Burn … Dissolve) sur un dégradé",
+      size: (640, 360),
+      fps: (30, 1),
+      duration: 2.0,
+      bg: "#EFEEF1",
+      layers: [
+        (
+          name: "Dissolve",
+          kind: Solid((color: "#FF7300", size: (90, 120))),
+          transform: (position: (432.0, 190.0), opacity: 50.0),
+          blend: Dissolve,
+        ),
+        (
+          name: "LighterColor",
+          kind: Solid((color: "#FF7300", size: (90, 120))),
+          transform: (position: (329.0, 190.0)),
+          blend: LighterColor,
+        ),
+        (
+          name: "DarkerColor",
+          kind: Solid((color: "#FF7300", size: (90, 120))),
+          transform: (position: (226.0, 190.0)),
+          blend: DarkerColor,
+        ),
+        (
+          name: "Divide",
+          kind: Solid((color: "#FF7300", size: (90, 120))),
+          transform: (position: (123.0, 190.0)),
+          blend: Divide,
+        ),
+        (
+          name: "Subtract",
+          kind: Solid((color: "#FF7300", size: (90, 120))),
+          transform: (position: (20.0, 190.0)),
+          blend: Subtract,
+        ),
+        (
+          name: "HardMix",
+          kind: Solid((color: "#FF7300", size: (90, 120))),
+          transform: (position: (535.0, 30.0)),
+          blend: HardMix,
+        ),
+        (
+          name: "PinLight",
+          kind: Solid((color: "#FF7300", size: (90, 120))),
+          transform: (position: (432.0, 30.0)),
+          blend: PinLight,
+        ),
+        (
+          name: "LinearLight",
+          kind: Solid((color: "#FF7300", size: (90, 120))),
+          transform: (position: (329.0, 30.0)),
+          blend: LinearLight,
+        ),
+        (
+          name: "VividLight",
+          kind: Solid((color: "#FF7300", size: (90, 120))),
+          transform: (position: (226.0, 30.0)),
+          blend: VividLight,
+        ),
+        (
+          name: "LinearDodge",
+          kind: Solid((color: "#FF7300", size: (90, 120))),
+          transform: (position: (123.0, 30.0)),
+          blend: LinearDodge,
+        ),
+        (
+          name: "LinearBurn",
+          kind: Solid((color: "#FF7300", size: (90, 120))),
+          transform: (position: (20.0, 30.0)),
+          blend: LinearBurn,
+        ),
+        (
+          name: "bande bleue",
+          kind: Shape((groups: [(items: [Rect(size: (640.0, 40.0), position: (320.0, 180.0)), Fill(color: "#1236FF")])])),
+        ),
+        (
+          name: "dégradé noir → blanc",
+          kind: Shape((groups: [(items: [Rect(size: (640.0, 360.0), position: (320.0, 180.0)), GradientFill(start: (0.0, 0.0), end: (640.0, 0.0), stops: [(0.0, "#000000"), (1.0, "#FFFFFF")])])])),
+        ),
+      ],
+    ),
+  },
+)

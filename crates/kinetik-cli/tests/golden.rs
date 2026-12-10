@@ -181,6 +181,14 @@ fn mattes() {
     golden("mattes", "tests/golden/mattes.kinetik", 0.0);
 }
 
+/// Modes de fusion qui lisent l'arrière-plan (calculés sur le GPU) : Linear Burn, Linear
+/// Dodge, Vivid Light, Linear Light, Pin Light, Hard Mix, Subtract, Divide, Darker / Lighter
+/// Color, Dissolve.
+#[test]
+fn blend_modes() {
+    golden("blend-modes", "tests/golden/blend-modes.kinetik", 0.0);
+}
+
 #[test]
 fn layers() {
     golden("layers", "tests/golden/layers.kinetik", 0.0);
