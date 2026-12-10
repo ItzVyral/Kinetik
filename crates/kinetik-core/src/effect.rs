@@ -2,6 +2,7 @@
 //! appliquée de haut en bas, après les masques.
 
 use crate::Property;
+use glam::DVec2;
 use serde::{Deserialize, Serialize};
 
 fn is_default<T: Default + PartialEq>(v: &T) -> bool {
@@ -29,6 +30,37 @@ pub enum Effect {
         #[serde(default, skip_serializing_if = "is_default")]
         dimensions: BlurDimensions,
     },
+    /// Bruit de Perlin de SVG `feTurbulence` (Filter Effects, algorithme de référence) : remplace
+    /// le contenu du calque dans sa boîte. Généré en RVB linéaire (défaut
+    /// `color-interpolation-filters`). Avec `tile`, motif raccordé de cette taille, répété ;
+    /// `offset` décale le motif (le `background-position` du grain de la référence).
+    Turbulence {
+        base_frequency: f64,
+        #[serde(default = "one", skip_serializing_if = "is_one")]
+        octaves: u32,
+        #[serde(default, skip_serializing_if = "is_default")]
+        seed: i64,
+        /// `fractalNoise` (vrai) ou `turbulence`.
+        #[serde(default, skip_serializing_if = "is_default")]
+        fractal: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tile: Option<(u32, u32)>,
+        #[serde(default = "zero", skip_serializing_if = "is_zero")]
+        offset: Property<DVec2>,
+    },
+}
+
+fn one() -> u32 {
+    1
+}
+fn is_one(v: &u32) -> bool {
+    *v == 1
+}
+fn zero() -> Property<DVec2> {
+    Property::Static(DVec2::ZERO)
+}
+fn is_zero(p: &Property<DVec2>) -> bool {
+    *p == zero()
 }
 
 impl Effect {
@@ -48,8 +80,30 @@ mod tests {
 
     #[test]
     fn css_sigma_maps_to_blurriness() {
-        let Effect::GaussianBlur { blurriness, .. } = Effect::gaussian_sigma(6.0);
+        let Effect::GaussianBlur { blurriness, .. } = Effect::gaussian_sigma(6.0) else {
+            panic!()
+        };
         assert_eq!(blurriness, Property::Static(20.0));
+    }
+
+    #[test]
+    fn turbulence_syntax() {
+        let e: Effect = ron::from_str(
+            "Turbulence(base_frequency: 0.9, octaves: 2, fractal: true, tile: Some((240, 240)))",
+        )
+        .unwrap();
+        let Effect::Turbulence {
+            octaves,
+            tile,
+            offset,
+            seed,
+            ..
+        } = e
+        else {
+            panic!()
+        };
+        assert_eq!((octaves, tile, seed), (2, Some((240, 240)), 0));
+        assert_eq!(offset, zero());
     }
 
     #[test]
