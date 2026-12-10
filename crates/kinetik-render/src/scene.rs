@@ -253,6 +253,7 @@ fn layer_is_drawn(layer: &Layer, comp: &Composition, t: f64, any_solo: bool) -> 
                 | LayerKind::Text(_)
                 | LayerKind::Comp(_)
                 | LayerKind::Footage(_)
+                | LayerKind::Adjustment
         )
 }
 
@@ -400,6 +401,15 @@ fn draw_layers(
     let custom = entries
         .iter()
         .rposition(|e| gpu_blend(e.layer.blend).is_some());
+    let adjust = entries
+        .iter()
+        .rposition(|e| matches!(e.layer.kind, LayerKind::Adjustment));
+    if let Some(k) = adjust.filter(|&k| custom.is_none_or(|c| k > c))
+        && !scene.is_projective()
+    {
+        adjustment_layer(cx, entries, k, bg, scene, ctx);
+        return;
+    }
     if let Some(k) = custom.filter(|_| !scene.is_projective()) {
         let e = entries[k];
         let zone = cx.base.transform_rect_bbox(cx.bounds);
@@ -501,6 +511,155 @@ fn draw_layers(
 
 /// Un calque avec son effet Echo : copies à `t + k · time` (k = 1 … count), d'intensité
 /// `start × decay^k`, derrière (Composite In Back), devant (In Front) ou ajoutées (Add, Screen).
+/// Calque d'effets (Adjustment Layer d'AE) : tout ce qui est dessous (`entries[..k]`) est rendu
+/// hors écran, ses effets y sont appliqués sur le GPU (flous, Tint, Turbulent Displace, Glow),
+/// et le résultat est posé par-dessus à travers la silhouette du calque — un solide de la taille
+/// de la comp qui porte son transform et ses masques — à son opacité. Sans effet, il ne change
+/// rien.
+fn adjustment_layer(
+    cx: &CompCtx<'_>,
+    entries: &[Entry<'_>],
+    k: usize,
+    bg: Option<Color>,
+    scene: &mut dyn Canvas,
+    ctx: &mut TextCtx<'_>,
+) {
+    let e = entries[k];
+    let layer = e.layer;
+    draw_layers(cx, &entries[..k], bg, scene, ctx);
+    let tempo = cx.comp.tempo.as_ref();
+    let local_t = layer.local_time(cx.layer_time(layer), tempo);
+    let opacity =
+        (evaluate_transform(&layer.transform, local_t, tempo).opacity / 100.0).clamp(0.0, 1.0);
+    // Échelle comp → canevas (résolution réduite comprise) pour les rayons des effets.
+    let scale = {
+        let c = cx.base.as_coeffs();
+        (c[0] * c[3] - c[1] * c[2]).abs().sqrt()
+    };
+    let sigma = blur_sigma(layer, local_t, tempo, scale);
+    let (passes, _) = pixel_passes(layer, local_t, tempo, scale);
+    let glow = layer.effects.iter().find_map(|fx| match fx {
+        Effect::Glow {
+            threshold,
+            radius,
+            intensity,
+        } => Some((
+            (kinetik_anim::value_at(threshold, local_t, tempo) / 100.0).clamp(0.0, 1.0),
+            kinetik_anim::value_at(radius, local_t, tempo).max(0.0) / 2.0 * scale,
+            kinetik_anim::value_at(intensity, local_t, tempo).max(0.0),
+        )),
+        _ => None,
+    });
+    let blurred = sigma.0 > 0.05 || sigma.1 > 0.05;
+    if opacity <= 0.0 || (!blurred && passes.is_empty() && glow.is_none()) {
+        draw_layers(cx, &entries[k + 1..], None, scene, ctx);
+        return;
+    }
+    let zone = cx.base.transform_rect_bbox(cx.bounds);
+    let zone = if cx.depth == 0 {
+        zone.intersect(ctx.out)
+    } else {
+        zone
+    };
+    if zone.width() >= 1.0 && zone.height() >= 1.0 {
+        let (x0, y0) = (zone.x0.floor(), zone.y0.floor());
+        let (width, height) = ((zone.x1.ceil() - x0) as u32, (zone.y1.ceil() - y0) as u32);
+        let shift = Affine::translate((-x0, -y0));
+        let shifted = CompCtx {
+            base: shift * cx.base,
+            ..*cx
+        };
+        let below: Vec<Entry<'_>> = entries[..k].iter().map(|e| e.shifted(shift)).collect();
+        let backdrop = |ctx: &mut TextCtx<'_>| {
+            let mut sub = Scene::new();
+            draw_layers(&shifted, &below, bg, &mut sub, ctx);
+            sub
+        };
+        // Silhouette du calque : solide blanc avec son transform et ses masques.
+        let mut footprint = layer.clone();
+        footprint.kind = LayerKind::Solid(kinetik_core::SolidLayer {
+            color: Color::WHITE,
+            size: None,
+        });
+        footprint.effects.clear();
+        footprint.blend = BlendMode::Normal;
+        footprint.transform.opacity = kinetik_core::Property::Static(100.0);
+        footprint.matte = None;
+        let at = Affine::translate((x0, y0));
+        let origin = [x0 as f32, y0 as f32];
+        let fixed: Vec<Pass> = passes
+            .into_iter()
+            .map(|p| match p {
+                Pass::Displace {
+                    amount,
+                    size,
+                    offset,
+                    evolution,
+                    octaves,
+                    seed,
+                    ..
+                } => Pass::Displace {
+                    amount,
+                    size,
+                    origin,
+                    offset,
+                    evolution,
+                    octaves,
+                    seed,
+                },
+                p => p,
+            })
+            .collect();
+        scene.push_layer(PenikoBlend::default(), opacity as f32, cx.base, &cx.bounds);
+        if blurred || !fixed.is_empty() {
+            let processed = Offscreen {
+                scene: backdrop(ctx),
+                x: x0 as i32,
+                y: y0 as i32,
+                width,
+                height,
+                sigma,
+                image: Offscreen::placeholder(width, height),
+                paint: None,
+                luma: None,
+                blend: None,
+                passes: fixed,
+            };
+            scene.draw_image(&processed.image, at);
+            ctx.offscreen.push(processed);
+        }
+        if let Some((threshold, gs, intensity)) = glow {
+            let light = Offscreen {
+                scene: backdrop(ctx),
+                x: x0 as i32,
+                y: y0 as i32,
+                width,
+                height,
+                sigma: (gs, gs),
+                image: Offscreen::placeholder(width, height),
+                paint: None,
+                luma: None,
+                blend: None,
+                passes: vec![Pass::Threshold(threshold as f32)],
+            };
+            let mut left = intensity;
+            while left > 1e-3 {
+                let a = left.min(1.0);
+                scene.push_layer(compose(Compose::Plus), a as f32, cx.base, &cx.bounds);
+                scene.draw_image(&light.image, at);
+                scene.pop_layer();
+                left -= a;
+            }
+            ctx.offscreen.push(light);
+        }
+        scene.push_layer(compose(Compose::DestIn), 1.0, cx.base, &cx.bounds);
+        draw_one(cx, &footprint, e.space, scene, ctx);
+        scene.pop_layer();
+        scene.pop_layer();
+    }
+    draw_layers(cx, &entries[k + 1..], None, scene, ctx);
+}
+
 fn draw_echoed(cx: &CompCtx<'_>, e: Entry<'_>, scene: &mut dyn Canvas, ctx: &mut TextCtx<'_>) {
     let tempo = cx.comp.tempo.as_ref();
     let t = e.layer.local_time(cx.layer_time(e.layer), tempo);
