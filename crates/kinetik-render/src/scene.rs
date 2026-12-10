@@ -148,16 +148,33 @@ fn layer_is_drawn(layer: &Layer, comp: &Composition, t: f64, any_solo: bool) -> 
         )
 }
 
+/// Dessine `comp` à l'instant `t`. Motion blur : les calques dont le switch est actif sont
+/// évalués à `t + delta` (sous-image dans la fenêtre d'obturation), les autres à `t`.
+#[allow(clippy::too_many_arguments, reason = "contexte de rendu d'une comp")]
 fn build_comp(
     project: &Project,
     comp: &Composition,
     t: f64,
+    delta: f64,
     scene: &mut dyn Canvas,
     ctx: &mut TextCtx<'_>,
     base: Affine,
     depth: u32,
 ) {
-    let world = world_matrices(comp, t);
+    let blurs = |l: &Layer| delta != 0.0 && l.switches.motion_blur;
+    let world_now = world_matrices(comp, t);
+    let world_later = if comp.layers.iter().any(blurs) {
+        world_matrices(comp, t + delta)
+    } else {
+        world_now.clone()
+    };
+    let world = |i: usize| {
+        if blurs(&comp.layers[i]) {
+            world_later[i]
+        } else {
+            world_now[i]
+        }
+    };
     let any_solo = comp.layers.iter().any(|l| l.switches.solo);
     let bounds = comp_rect(comp);
     // layers[0] est au-dessus : on dessine du dernier au premier.
@@ -165,14 +182,14 @@ fn build_comp(
         .rev()
         .filter(|&i| layer_is_drawn(&comp.layers[i], comp, t, any_solo))
         .collect();
-    let camera = drawn
-        .iter()
-        .any(|&i| comp.layers[i].switches.three_d)
-        .then(|| active_camera(comp, t, &world));
+    let three_d = drawn.iter().any(|&i| comp.layers[i].switches.three_d);
+    let camera_now = three_d.then(|| active_camera(comp, t, &world_now));
+    let camera_later = three_d.then(|| active_camera(comp, t + delta, &world_later));
     let cx = CompCtx {
         project,
         comp,
         t,
+        delta,
         base,
         bounds,
         depth,
@@ -180,8 +197,8 @@ fn build_comp(
     let mut k = 0;
     while k < drawn.len() {
         let i = drawn[k];
-        let Some(cam) = camera.filter(|_| comp.layers[i].switches.three_d) else {
-            let space = Space::Flat(base * affine_from_mat4(world[i]));
+        if !comp.layers[i].switches.three_d || camera_now.is_none() {
+            let space = Space::Flat(base * affine_from_mat4(world(i)));
             draw_one(&cx, &comp.layers[i], space, scene, ctx);
             k += 1;
             continue;
@@ -194,12 +211,20 @@ fn build_comp(
         }
         let projs: Vec<Projection> = run
             .iter()
-            .map(|&i| Projection::new(&cam, world[i], bounds))
+            .filter_map(|&i| {
+                let cam = if blurs(&comp.layers[i]) {
+                    camera_later
+                } else {
+                    camera_now
+                }?;
+                Some(Projection::new(&cam, world(i), bounds))
+            })
             .collect();
         let rects: Vec<Rect> = run
             .iter()
             .map(|&i| {
-                layer_bounds(project, comp, &comp.layers[i], t, ctx.fonts)
+                let tl = cx.layer_time(&comp.layers[i]);
+                layer_bounds(project, comp, &comp.layers[i], tl, ctx.fonts)
                     .unwrap_or(Rect::new(0.0, 0.0, 1.0, 1.0))
             })
             .collect();
@@ -231,10 +256,29 @@ struct CompCtx<'a> {
     comp: &'a Composition,
     /// Temps de comp.
     t: f64,
+    /// Décalage de la sous-image de motion blur (calques dont le switch est actif).
+    delta: f64,
     /// Repère de la comp → repère du canevas.
     base: Affine,
     bounds: Rect,
     depth: u32,
+}
+
+impl CompCtx<'_> {
+    /// Temps de comp auquel évaluer `layer` (décalé s'il a le motion blur).
+    fn layer_time(&self, layer: &Layer) -> f64 {
+        if layer.switches.motion_blur {
+            self.t + self.delta
+        } else {
+            self.t
+        }
+    }
+
+    /// Décalage, en temps local de `layer`, transmis à son contenu (précomp).
+    fn local_delta(&self, layer: &Layer) -> f64 {
+        let tempo = self.comp.tempo.as_ref();
+        layer.local_time(self.layer_time(layer), tempo) - layer.local_time(self.t, tempo)
+    }
 }
 
 /// Repère d'un calque : affine (2D) ou projection perspective (3D).
@@ -283,7 +327,15 @@ fn draw_in_space(
     match space {
         Space::Flat(a) => {
             draw_layer(
-                cx.project, cx.comp, layer, local_t, canvas, ctx, a, cx.depth,
+                cx.project,
+                cx.comp,
+                layer,
+                local_t,
+                cx.local_delta(layer),
+                canvas,
+                ctx,
+                a,
+                cx.depth,
             );
             if masked {
                 apply_masks(canvas, &layer.masks, local_t, tempo, a, base, &cx.bounds);
@@ -299,7 +351,15 @@ fn draw_in_space(
             };
             let id = Affine::IDENTITY;
             draw_layer(
-                cx.project, cx.comp, layer, local_t, &mut pc, ctx, id, cx.depth,
+                cx.project,
+                cx.comp,
+                layer,
+                local_t,
+                cx.local_delta(layer),
+                &mut pc,
+                ctx,
+                id,
+                cx.depth,
             );
             if masked {
                 let all = Rect::new(-1e6, -1e6, 1e6, 1e6);
@@ -319,13 +379,13 @@ fn draw_one(
     ctx: &mut TextCtx<'_>,
 ) {
     let tempo = cx.comp.tempo.as_ref();
-    let local_t = layer.local_time(cx.t, tempo);
+    let local_t = layer.local_time(cx.layer_time(layer), tempo);
     let opacity =
         (evaluate_transform(&layer.transform, local_t, tempo).opacity / 100.0).clamp(0.0, 1.0);
     if opacity <= 0.0 {
         return;
     }
-    let local = layer_bounds(cx.project, cx.comp, layer, cx.t, ctx.fonts);
+    let local = layer_bounds(cx.project, cx.comp, layer, cx.layer_time(layer), ctx.fonts);
     if let (Space::Projected(p), Some(r)) = (&space, local) {
         // Entièrement hors du cadre (ou derrière la caméra) : rien à dessiner.
         if p.rect_bbox(r).is_none() {
@@ -573,6 +633,7 @@ fn draw_layer(
     comp: &Composition,
     layer: &Layer,
     local_t: f64,
+    delta: f64,
     scene: &mut dyn Canvas,
     ctx: &mut TextCtx<'_>,
     affine: Affine,
@@ -616,7 +677,17 @@ fn draw_layer(
             if let Some(inner) = project.comps.get(id).filter(|_| depth < MAX_PRECOMP_DEPTH) {
                 // Une précomposition est découpée à ses propres dimensions, comme dans AE.
                 scene.push_clip_layer(affine, &comp_rect(inner));
-                build_comp(project, inner, local_t, scene, ctx, affine, depth + 1);
+                // Précomp : son contenu reçoit le décalage de motion blur du calque.
+                build_comp(
+                    project,
+                    inner,
+                    local_t - delta,
+                    delta,
+                    scene,
+                    ctx,
+                    affine,
+                    depth + 1,
+                );
                 scene.pop_layer();
             }
         }
@@ -681,12 +752,90 @@ pub fn layer_bounds(
     }
 }
 
+/// Déplacement maximal (px, repère `base`) des calques à motion blur de `comp` entre les temps
+/// de comp `t0` et `t1`, précomps comprises : sonde le point d'ancrage et quatre points à
+/// 100 px autour (translation, rotation, échelle). Les calques 3D sont approchés en affine.
+pub(crate) fn motion_px(
+    project: &Project,
+    comp: &Composition,
+    t0: f64,
+    t1: f64,
+    base: Affine,
+    depth: u32,
+) -> f64 {
+    let tempo = comp.tempo.as_ref();
+    let (w0, w1) = (world_matrices(comp, t0), world_matrices(comp, t1));
+    let mut m: f64 = 0.0;
+    for (i, l) in comp.layers.iter().enumerate() {
+        if !l.switches.motion_blur || !l.switches.visible {
+            continue;
+        }
+        let a0 = base * affine_from_mat4(w0[i]);
+        let a1 = base * affine_from_mat4(w1[i]);
+        let anchor = kinetik_anim::value_at(&l.transform.anchor, l.local_time(t0, tempo), tempo);
+        for (dx, dy) in [
+            (0.0, 0.0),
+            (100.0, 0.0),
+            (0.0, 100.0),
+            (-100.0, 0.0),
+            (0.0, -100.0),
+        ] {
+            let p = vello::kurbo::Point::new(anchor.x + dx, anchor.y + dy);
+            m = m.max((a1 * p - a0 * p).hypot());
+        }
+        if let LayerKind::Comp(id) = &l.kind
+            && let Some(inner) = project.comps.get(id).filter(|_| depth < MAX_PRECOMP_DEPTH)
+        {
+            let (l0, l1) = (l.local_time(t0, tempo), l.local_time(t1, tempo));
+            m = m.max(motion_px(project, inner, l0, l1, a0, depth + 1));
+        }
+    }
+    m
+}
+
+/// Décalages (s) des sous-images de motion blur de `comp` à `t` : `[0]` sans motion blur ou
+/// si rien ne bouge ; sinon selon l'obturateur, en nombre fixe ou adapté à la vitesse (2 px
+/// par échantillon, au plus `samples`).
+pub fn shutter_offsets(project: &Project, comp: &Composition, t: f64) -> Vec<f64> {
+    let mb = comp.motion_blur;
+    if !mb.enabled {
+        return vec![0.0];
+    }
+    let fps = comp.fps.fps();
+    let n = if mb.adaptive {
+        let start = mb.shutter_phase / 360.0 / fps;
+        let end = start + mb.shutter_angle / 360.0 / fps;
+        let px = motion_px(project, comp, t + start, t + end, Affine::IDENTITY, 0);
+        ((px / 2.0).ceil() as u32).clamp(1, mb.samples.max(1))
+    } else {
+        mb.samples.max(1)
+    };
+    if n <= 1 {
+        vec![0.0]
+    } else {
+        mb.offsets(fps, n)
+    }
+}
+
 /// Scène Vello de `comp` à l'instant `t` (temps de comp, s), fond de comp compris. Les
 /// caractères sans glyphe rencontrés sont ajoutés à `missing` (sans doublon).
 pub fn build_scene(
     project: &Project,
     comp: &Composition,
     t: f64,
+    fonts: &mut FontDb,
+    missing: &mut Vec<char>,
+) -> Frame {
+    build_scene_at(project, comp, t, 0.0, fonts, missing)
+}
+
+/// Sous-image de motion blur : comme [`build_scene`], les calques dont le switch motion blur est
+/// actif étant évalués à `t + delta`.
+pub fn build_scene_at(
+    project: &Project,
+    comp: &Composition,
+    t: f64,
+    delta: f64,
     fonts: &mut FontDb,
     missing: &mut Vec<char>,
 ) -> Frame {
@@ -705,7 +854,16 @@ pub fn build_scene(
         offscreen: &mut offscreen,
         out: comp_rect(comp),
     };
-    build_comp(project, comp, t, &mut scene, &mut ctx, Affine::IDENTITY, 0);
+    build_comp(
+        project,
+        comp,
+        t,
+        delta,
+        &mut scene,
+        &mut ctx,
+        Affine::IDENTITY,
+        0,
+    );
     Frame { scene, offscreen }
 }
 
@@ -723,6 +881,31 @@ mod tests {
             to_peniko(Color::linear(2.0, -1.0, 0.5, 1.0), 3.0).components[3],
             1.0
         );
+    }
+
+    #[test]
+    fn adaptive_samples_follow_speed() {
+        use kinetik_core::{FrameRate, Keyframe, Property, Transform};
+        let mut comp = Composition::new("c", (100, 100), FrameRate(30, 1), 1.0);
+        comp.motion_blur.enabled = true;
+        let mut l = Layer::new("n", LayerKind::Null);
+        l.switches.motion_blur = true;
+        l.transform = Transform {
+            position: Property::Animated(vec![
+                Keyframe::at(0.0, glam::DVec2::ZERO),
+                Keyframe::at(1.0, glam::DVec2::new(600.0, 0.0)),
+            ]),
+            ..Transform::default()
+        };
+        comp.layers.push(l);
+        let project = Project::new();
+        // 600 px/s, fenêtre de 1/60 s : 10 px → 5 échantillons.
+        assert_eq!(shutter_offsets(&project, &comp, 0.5).len(), 5);
+        // Immobile (après la dernière clé) : une seule image, à l'instant exact.
+        assert_eq!(shutter_offsets(&project, &comp, 2.0), vec![0.0]);
+        // Sans switch : rien ne bouge pour le motion blur.
+        comp.layers[0].switches.motion_blur = false;
+        assert_eq!(shutter_offsets(&project, &comp, 0.5), vec![0.0]);
     }
 
     #[test]

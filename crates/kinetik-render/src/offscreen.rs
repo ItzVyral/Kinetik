@@ -59,7 +59,7 @@ fn paint_params(job: &PaintJob) -> Vec<u8> {
     out
 }
 
-fn pipeline(device: &wgpu::Device, source: &str, entry: &str) -> wgpu::ComputePipeline {
+pub(crate) fn pipeline(device: &wgpu::Device, source: &str, entry: &str) -> wgpu::ComputePipeline {
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some(entry),
         source: wgpu::ShaderSource::Wgsl(source.into()),
@@ -74,7 +74,7 @@ fn pipeline(device: &wgpu::Device, source: &str, entry: &str) -> wgpu::ComputePi
     })
 }
 
-fn texture(
+pub(crate) fn texture(
     device: &wgpu::Device,
     (width, height): (u32, u32),
     format: wgpu::TextureFormat,

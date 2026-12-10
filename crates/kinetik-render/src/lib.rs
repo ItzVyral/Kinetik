@@ -14,7 +14,10 @@ pub mod turbulence;
 
 pub use gpu::{GpuError, GpuRenderer};
 pub use image::{Image, max_abs_diff, ssim};
-pub use scene::{Frame, Offscreen, PaintJob, build_scene, layer_bounds, to_peniko};
+pub use scene::{
+    Frame, Offscreen, PaintJob, build_scene, build_scene_at, layer_bounds, shutter_offsets,
+    to_peniko,
+};
 pub use vello::kurbo;
 /// wgpu tel que l'utilise Vello (même version que celle d'eframe/egui-wgpu).
 pub use vello::wgpu;
@@ -110,10 +113,10 @@ impl Renderer {
         let comp = project
             .comp(comp_id)
             .ok_or_else(|| RenderError::UnknownComp(comp_id.to_owned()))?;
-        let scene = build_scene(project, comp, t, &mut self.fonts, &mut self.missing);
+        let frames = self.frames(project, comp, t);
         Ok(self
             .gpu
-            .render_to_view(&scene, view, comp.size.0, comp.size.1)?)
+            .render_frames_to_view(&frames, view, comp.size.0, comp.size.1)?)
     }
 
     /// Boîtes englobantes des calques de `comp_id` à `t`, dans le repère de chaque calque
@@ -130,6 +133,19 @@ impl Renderer {
         comp.layers
             .iter()
             .map(|l| layer_bounds(project, comp, l, t, &mut self.fonts))
+            .collect()
+    }
+
+    /// Scènes à rendre pour l'image `t` : une, ou les sous-images de motion blur.
+    fn frames(
+        &mut self,
+        project: &Project,
+        comp: &kinetik_core::Composition,
+        t: f64,
+    ) -> Vec<Frame> {
+        shutter_offsets(project, comp, t)
+            .into_iter()
+            .map(|d| build_scene_at(project, comp, t, d, &mut self.fonts, &mut self.missing))
             .collect()
     }
 
@@ -153,7 +169,7 @@ impl Renderer {
         let comp = project
             .comp(comp_id)
             .ok_or_else(|| RenderError::UnknownComp(comp_id.to_owned()))?;
-        let scene = build_scene(project, comp, t, &mut self.fonts, &mut self.missing);
-        Ok(self.gpu.render(&scene, comp.size.0, comp.size.1)?)
+        let frames = self.frames(project, comp, t);
+        Ok(self.gpu.render_frames(&frames, comp.size.0, comp.size.1)?)
     }
 }

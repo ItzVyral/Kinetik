@@ -5,7 +5,7 @@
 //! `docs/after-effects/06-motion-blur-rendu.md` §2).
 
 use crate::Image;
-use crate::offscreen::Blur;
+use crate::offscreen::{Blur, pipeline, texture};
 use crate::scene::Frame;
 use std::fmt;
 use vello::peniko::Color as PenikoColor;
@@ -53,6 +53,7 @@ pub struct GpuRenderer {
     queue: wgpu::Queue,
     renderer: Renderer,
     blur: Blur,
+    accum: Accum,
     target: Option<Target>,
     adapter_name: String,
 }
@@ -105,11 +106,13 @@ impl GpuRenderer {
         )
         .map_err(|e| GpuError::Vello(e.to_string()))?;
         let blur = Blur::new(&device);
+        let accum = Accum::new(&device);
         Ok(Self {
             device,
             queue,
             renderer,
             blur,
+            accum,
             target: None,
             adapter_name,
         })
@@ -194,31 +197,73 @@ impl GpuRenderer {
 
     /// Rend une scène sur fond transparent et relit l'image (sRGB, alpha droit).
     pub fn render(&mut self, frame: &Frame, width: u32, height: u32) -> Result<Image, GpuError> {
+        self.render_frames(std::slice::from_ref(frame), width, height)
+    }
+
+    /// Rend des sous-images de motion blur dans `view` : leur moyenne en float linéaire (une
+    /// seule image : rendu direct).
+    pub fn render_frames_to_view(
+        &mut self,
+        frames: &[Frame],
+        view: &wgpu::TextureView,
+        width: u32,
+        height: u32,
+    ) -> Result<(), GpuError> {
+        let (width, height) = (width.max(1), height.max(1));
+        match frames {
+            [] => Ok(()),
+            [frame] => self.render_to_view(frame, view, width, height),
+            many => {
+                let (sample, buffer) = self.accum.resources(&self.device, width, height);
+                let params = |weight: f32, first: bool| {
+                    let mut b = [0u8; 16];
+                    b[0..4].copy_from_slice(&width.to_le_bytes());
+                    b[4..8].copy_from_slice(&height.to_le_bytes());
+                    b[8..12].copy_from_slice(&weight.to_le_bytes());
+                    b[12..16].copy_from_slice(&u32::from(first).to_le_bytes());
+                    b
+                };
+                let weight = 1.0 / many.len() as f32;
+                for (k, frame) in many.iter().enumerate() {
+                    self.render_to_view(frame, &sample, width, height)?;
+                    self.accum.dispatch(
+                        &self.device,
+                        &self.queue,
+                        AccumPass::Accumulate(&sample),
+                        &buffer,
+                        &params(weight, k == 0),
+                        (width, height),
+                    );
+                }
+                self.accum.dispatch(
+                    &self.device,
+                    &self.queue,
+                    AccumPass::Resolve(view),
+                    &buffer,
+                    &params(1.0, false),
+                    (width, height),
+                );
+                Ok(())
+            }
+        }
+    }
+
+    /// Comme [`Self::render_frames_to_view`], puis relecture (sRGB, alpha droit).
+    pub fn render_frames(
+        &mut self,
+        frames: &[Frame],
+        width: u32,
+        height: u32,
+    ) -> Result<Image, GpuError> {
         let (width, height) = (width.max(1), height.max(1));
         self.target(width, height);
+        let Some(view) = self.target.as_ref().map(|t| t.view.clone()) else {
+            return Err(GpuError::Readback("cible absente".into()));
+        };
+        self.render_frames_to_view(frames, &view, width, height)?;
         let Some(target) = &self.target else {
             return Err(GpuError::Readback("cible absente".into()));
         };
-        let params = RenderParams {
-            base_color: PenikoColor::TRANSPARENT,
-            width,
-            height,
-            antialiasing_method: AaConfig::Area,
-        };
-        self.blur
-            .run(&self.device, &self.queue, &mut self.renderer, frame)?;
-        let r = self
-            .renderer
-            .render_to_texture(
-                &self.device,
-                &self.queue,
-                &frame.scene,
-                &target.view,
-                &params,
-            )
-            .map_err(|e| GpuError::Vello(e.to_string()));
-        Blur::release(&mut self.renderer, frame);
-        r?;
 
         let mut encoder = self
             .device
@@ -268,5 +313,130 @@ impl GpuRenderer {
         // Vello écrit la cible en alpha droit (non prémultiplié) : rien à convertir (vérifié par
         // le test `renders_and_reads_back_pixels`).
         Ok(img)
+    }
+}
+
+/// Accumulation des sous-images de motion blur (`accum.wgsl`, `resolve.wgsl`).
+struct Accum {
+    accumulate: wgpu::ComputePipeline,
+    resolve: wgpu::ComputePipeline,
+    /// Sous-image (RGBA8, lue par `accumulate`) et somme (vec4<f32> par pixel).
+    resources: Option<(u32, u32, wgpu::TextureView, wgpu::Buffer)>,
+}
+
+enum AccumPass<'a> {
+    Accumulate(&'a wgpu::TextureView),
+    Resolve(&'a wgpu::TextureView),
+}
+
+impl Accum {
+    fn new(device: &wgpu::Device) -> Self {
+        Self {
+            accumulate: pipeline(device, include_str!("accum.wgsl"), "accumulate"),
+            resolve: pipeline(device, include_str!("resolve.wgsl"), "resolve"),
+            resources: None,
+        }
+    }
+
+    fn resources(
+        &mut self,
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+    ) -> (wgpu::TextureView, wgpu::Buffer) {
+        use wgpu::TextureUsages as U;
+        let fits = self
+            .resources
+            .as_ref()
+            .is_some_and(|r| r.0 == width && r.1 == height);
+        if !fits {
+            let sample = texture(
+                device,
+                (width, height),
+                wgpu::TextureFormat::Rgba8Unorm,
+                U::STORAGE_BINDING | U::TEXTURE_BINDING,
+            )
+            .create_view(&wgpu::TextureViewDescriptor::default());
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("kinetik-motion-blur"),
+                size: u64::from(width) * u64::from(height) * 16,
+                usage: wgpu::BufferUsages::STORAGE,
+                mapped_at_creation: false,
+            });
+            self.resources = Some((width, height, sample, buffer));
+        }
+        match &self.resources {
+            Some((_, _, v, b)) => (v.clone(), b.clone()),
+            None => unreachable!("ressources créées juste au-dessus"),
+        }
+    }
+
+    fn dispatch(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        pass: AccumPass<'_>,
+        buffer: &wgpu::Buffer,
+        params: &[u8; 16],
+        (width, height): (u32, u32),
+    ) {
+        let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("kinetik-motion-blur-params"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&uniform, 0, params);
+        let (pipeline, entries) = match pass {
+            AccumPass::Accumulate(src) => (
+                &self.accumulate,
+                [
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(src),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: uniform.as_entire_binding(),
+                    },
+                ],
+            ),
+            AccumPass::Resolve(dst) => (
+                &self.resolve,
+                [
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(dst),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: uniform.as_entire_binding(),
+                    },
+                ],
+            ),
+        };
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("kinetik-motion-blur"),
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &entries,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("kinetik-motion-blur"),
+        });
+        {
+            let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
+            cpass.set_pipeline(pipeline);
+            cpass.set_bind_group(0, &group, &[]);
+            cpass.dispatch_workgroups(width.div_ceil(16), height.div_ceil(16), 1);
+        }
+        queue.submit([encoder.finish()]);
     }
 }
