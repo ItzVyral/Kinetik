@@ -3,9 +3,9 @@
 //!
 //! Écriture : `M` puis un `L` par segment droit (tangentes nulles) ou un `C` par segment courbe,
 //! puis `Z` si le chemin est fermé (le segment de fermeture n'est écrit que s'il est courbe).
-//! Lecture : `M L H V C S Q T Z` en absolu et en relatif ; les quadratiques sont converties
-//! exactement en cubiques. Un seul contour par chemin (comme un élément Path d'AE) ; les arcs `A`
-//! ne sont pas acceptés ici (l'import SVG complet passera par `usvg`, phase 8).
+//! Lecture : `M L H V C S Q T A Z` en absolu et en relatif ; les quadratiques sont converties
+//! exactement en cubiques, les arcs elliptiques en cubiques d'au plus 90° (paramétrisation par
+//! le centre de SVG 1.1, annexe F.6.5). Un seul contour par chemin (comme un élément Path d'AE).
 
 use crate::{Path, Vertex};
 use glam::DVec2;
@@ -176,6 +176,79 @@ impl<'a> Parser<'a> {
         self.last_quad = Some(q);
     }
 
+    /// Arc elliptique de SVG (annexe F.6.5 de SVG 1.1 : rayons corrigés, centre, angles), en
+    /// cubiques d'au plus 90° (poignées 4/3·tan(δ/4)).
+    fn arc_to(&mut self, r: DVec2, phi_deg: f64, large: bool, sweep: bool, p: DVec2) {
+        let p0 = self.current;
+        let (mut rx, mut ry) = (r.x.abs(), r.y.abs());
+        if p0 == p {
+            return;
+        }
+        if rx == 0.0 || ry == 0.0 {
+            self.line_to(p);
+            return;
+        }
+        let (sin, cos) = phi_deg.to_radians().sin_cos();
+        let d = (p0 - p) / 2.0;
+        let x1 = cos * d.x + sin * d.y;
+        let y1 = -sin * d.x + cos * d.y;
+        let lambda = x1 * x1 / (rx * rx) + y1 * y1 / (ry * ry);
+        if lambda > 1.0 {
+            rx *= lambda.sqrt();
+            ry *= lambda.sqrt();
+        }
+        let num = rx * rx * ry * ry - rx * rx * y1 * y1 - ry * ry * x1 * x1;
+        let den = rx * rx * y1 * y1 + ry * ry * x1 * x1;
+        let sign = if large == sweep { -1.0 } else { 1.0 };
+        let coef = sign * (num / den).max(0.0).sqrt();
+        let (cx1, cy1) = (coef * rx * y1 / ry, -coef * ry * x1 / rx);
+        let mid = (p0 + p) / 2.0;
+        let center = DVec2::new(cos * cx1 - sin * cy1 + mid.x, sin * cx1 + cos * cy1 + mid.y);
+        let angle = |u: DVec2, v: DVec2| {
+            let a = u.angle_to(v);
+            if a.is_finite() { a } else { 0.0 }
+        };
+        let theta1 = angle(DVec2::X, DVec2::new((x1 - cx1) / rx, (y1 - cy1) / ry));
+        let mut delta = angle(
+            DVec2::new((x1 - cx1) / rx, (y1 - cy1) / ry),
+            DVec2::new((-x1 - cx1) / rx, (-y1 - cy1) / ry),
+        );
+        if !sweep && delta > 0.0 {
+            delta -= std::f64::consts::TAU;
+        } else if sweep && delta < 0.0 {
+            delta += std::f64::consts::TAU;
+        }
+        let map = |u: DVec2| {
+            center
+                + DVec2::new(
+                    rx * u.x * cos - ry * u.y * sin,
+                    rx * u.x * sin + ry * u.y * cos,
+                )
+        };
+        let n = (delta.abs() / std::f64::consts::FRAC_PI_2 - 1e-9)
+            .ceil()
+            .max(1.0) as usize;
+        let step = delta / n as f64;
+        let k = 4.0 / 3.0 * (step / 4.0).tan();
+        for i in 0..n {
+            let a0 = theta1 + step * i as f64;
+            let a1 = a0 + step;
+            let (s0, c0) = a0.sin_cos();
+            let (s1, c1) = a1.sin_cos();
+            let end = if i + 1 == n {
+                p
+            } else {
+                map(DVec2::new(c1, s1))
+            };
+            self.cubic_to(
+                map(DVec2::new(c0 - k * s0, s0 + k * c0)),
+                map(DVec2::new(c1 + k * s1, s1 - k * c1)),
+                end,
+            );
+        }
+        self.last_cubic = None;
+    }
+
     fn close(&mut self) {
         self.closed = true;
         // Un dernier sommet confondu avec le premier est fusionné (convention AE/Lottie).
@@ -266,7 +339,15 @@ impl<'a> Parser<'a> {
                     command = None;
                     continue;
                 }
-                b'A' => return Err(self.err("les arcs (A) ne sont pas pris en charge")),
+                b'A' => {
+                    let rx = self.number()?;
+                    let ry = self.number()?;
+                    let phi = self.number()?;
+                    let large = self.number()? != 0.0;
+                    let sweep = self.number()? != 0.0;
+                    let p = self.point(rel)?;
+                    self.arc_to(DVec2::new(rx, ry), phi, large, sweep, p);
+                }
                 other => return Err(self.err(&format!("commande inconnue « {} »", other as char))),
             }
             if !self.peek_number() {
@@ -310,6 +391,31 @@ mod tests {
         );
         assert_eq!(p.to_svg(), "M20 40 C140 10 300 0 330 30 L340 150");
         assert_eq!(Path::default().to_svg(), "");
+    }
+
+    #[test]
+    fn arcs_become_quarter_cubics() {
+        // Demi-cercle de rayon 10 de (0,0) à (20,0), sens horaire (y vers le bas) : 2 quarts.
+        let p = Path::from_svg("M0 0 A10 10 0 0 1 20 0").unwrap();
+        assert_eq!(p.vertices.len(), 3);
+        let mid = p.vertices[1].point;
+        assert!((mid - v(10.0, -10.0)).length() < 1e-9, "{mid}");
+        let k = 4.0 / 3.0 * (std::f64::consts::FRAC_PI_8).tan() * 10.0;
+        assert!((p.vertices[0].out_tangent - v(0.0, -k)).length() < 1e-9);
+        assert!((p.vertices[2].point - v(20.0, 0.0)).length() < 1e-12);
+        // Encoche du billet de la référence (relatif, sens antihoraire) : vers l'intérieur.
+        let n = Path::from_svg("M100 40 a10 10 0 0 0 0 20").unwrap();
+        assert!((n.vertices[1].point - v(90.0, 50.0)).length() < 1e-9);
+        // Rayons trop petits : agrandis (demi-cercle), grand arc de la lune (> 180°).
+        let s = Path::from_svg("M0 0 A1 1 0 0 1 20 0").unwrap();
+        assert!((s.vertices[1].point - v(10.0, -10.0)).length() < 1e-9);
+        let moon = Path::from_svg("M44 6 A26 26 0 1 0 58 48 A20 20 0 1 1 44 6Z").unwrap();
+        assert!(moon.closed && moon.vertices.len() >= 5, "{}", moon.to_svg());
+        // Rayon nul : segment droit.
+        assert_eq!(
+            Path::from_svg("M0 0 A0 5 0 0 1 4 0").unwrap().to_svg(),
+            "M0 0 L4 0"
+        );
     }
 
     #[test]
@@ -376,7 +482,6 @@ mod tests {
             "M0 0 L",
             "M0 0 Z L1 1",
             "M0 0 M1 1",
-            "M0 0 A5 5 0 0 1 10 10",
             "M0 0 X",
             "10 10",
             "M0 0 L1e999 0",
