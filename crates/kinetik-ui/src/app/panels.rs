@@ -1,0 +1,545 @@
+//! Panneaux Projet, Propriétés, Effets & presets, Historique, et fenêtre Réglages de la comp.
+
+use super::{Action, Preview, State, layer_label};
+use crate::edit::{self, PRESETS};
+use eframe::egui::{self, Color32, RichText};
+use kinetik_core::{Color, FrameRate, LayerKind, Tempo, TextAlign, TextAnimator};
+use std::time::Instant;
+
+pub fn project(ui: &mut egui::Ui, s: &mut State) {
+    ui.heading("Compositions");
+    let ids: Vec<(String, String)> = s
+        .doc
+        .project
+        .comps
+        .iter()
+        .map(|(id, c)| (id.clone(), c.name.clone()))
+        .collect();
+    for (id, name) in ids {
+        if ui
+            .selectable_label(s.doc.comp_id == id, format!("🎞 {name}"))
+            .clicked()
+            && s.doc.comp_id != id
+        {
+            s.doc.comp_id = id;
+            s.doc.selection.clear();
+            s.load_music();
+        }
+    }
+    if ui.button("➕ Nouvelle composition").clicked() {
+        let n = s.doc.project.comps.len() + 1;
+        let id = format!("comp{n}");
+        s.doc.edit_project("Nouvelle composition", |p| {
+            let mut c = crate::doc::default_comp();
+            c.name = format!("Comp {n}");
+            p.comps.insert(id.clone(), c);
+        });
+        s.doc.comp_id = id;
+        s.doc.selection.clear();
+        s.comp_settings = true;
+    }
+    ui.separator();
+    ui.heading("Médias");
+    let assets: Vec<(String, String)> = s
+        .doc
+        .project
+        .assets
+        .iter()
+        .map(|(id, a)| (id.clone(), a.path.clone()))
+        .collect();
+    if assets.is_empty() {
+        ui.label(RichText::new("Aucun média").italics().color(Color32::GRAY));
+    }
+    for (id, path) in assets {
+        ui.label(format!("🎵 {id}")).on_hover_text(path);
+    }
+    if ui.button("Importer une musique… (Ctrl+I)").clicked() {
+        s.request(Action::ImportAudio);
+    }
+    ui.separator();
+    ui.heading("Calques");
+    ui.horizontal_wrapped(|ui| {
+        for a in [
+            Action::NewText,
+            Action::NewShape,
+            Action::NewZigzag,
+            Action::NewSolid,
+            Action::NewNull,
+        ] {
+            if ui
+                .small_button(a.label().trim_start_matches("Nouveau "))
+                .clicked()
+            {
+                s.request(a);
+            }
+        }
+    });
+}
+
+pub fn properties(ui: &mut egui::Ui, s: &mut State) {
+    let Some(comp) = s.doc.comp().cloned() else {
+        return;
+    };
+    let Some(i) = s.selected_layer() else {
+        ui.label(RichText::new(&comp.name).strong());
+        ui.label(format!(
+            "{}×{} · {:.3} img/s · {:.2} s",
+            comp.size.0,
+            comp.size.1,
+            comp.fps.fps(),
+            comp.duration
+        ));
+        if let Some(t) = comp.tempo {
+            ui.label(format!("{:.2} BPM · décalage {:.3} s", t.bpm, t.offset));
+        }
+        if ui.button("Réglages de la composition (Ctrl+K)").clicked() {
+            s.comp_settings = true;
+        }
+        ui.label(
+            RichText::new("Sélectionnez un calque pour éditer ses propriétés.")
+                .italics()
+                .color(Color32::GRAY),
+        );
+        return;
+    };
+    let Some(layer) = comp.layers.get(i).cloned() else {
+        return;
+    };
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(layer_label(&layer.kind)).color(Color32::GRAY));
+        let mut name = layer.name.clone();
+        if ui.text_edit_singleline(&mut name).changed() {
+            s.doc.gesture("Renommer", |c| {
+                if let Some(l) = c.layers.get_mut(i) {
+                    l.name = name;
+                }
+            });
+        }
+    });
+    if let LayerKind::Text(text) = &layer.kind {
+        ui.separator();
+        ui.label(RichText::new("Texte").strong());
+        let mut content = text.text.clone();
+        let r = ui.add(
+            egui::TextEdit::multiline(&mut content)
+                .desired_rows(2)
+                .desired_width(f32::INFINITY),
+        );
+        if s.focus_text {
+            r.request_focus();
+            s.focus_text = false;
+        }
+        if r.changed() {
+            s.doc.gesture("Modifier le texte", |c| {
+                if let Some(LayerKind::Text(t)) = c.layers.get_mut(i).map(|l| &mut l.kind) {
+                    t.text = content.clone();
+                }
+                if let Some(l) = c.layers.get_mut(i) {
+                    l.name = content
+                        .lines()
+                        .next()
+                        .unwrap_or("Texte")
+                        .chars()
+                        .take(32)
+                        .collect();
+                }
+            });
+        }
+        if r.lost_focus() {
+            s.doc.end_gesture();
+        }
+        let mut font = text.font.clone();
+        let mut weight = text.weight;
+        let mut align = text.align;
+        let mut vertical = text.vertical;
+        ui.horizontal(|ui| {
+            egui::ComboBox::from_id_salt("police")
+                .selected_text(&font)
+                .show_ui(ui, |ui| {
+                    for f in [
+                        "Inter",
+                        "Archivo Black",
+                        "Bodoni Moda",
+                        "Dela Gothic One",
+                        "Shippori Mincho",
+                        "Zen Kaku Gothic New",
+                    ] {
+                        ui.selectable_value(&mut font, f.to_owned(), f);
+                    }
+                });
+            ui.add(
+                egui::DragValue::new(&mut weight)
+                    .range(100.0..=900.0)
+                    .speed(10.0)
+                    .prefix("graisse "),
+            );
+        });
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut align, TextAlign::Left, "⬅");
+            ui.selectable_value(&mut align, TextAlign::Center, "↔");
+            ui.selectable_value(&mut align, TextAlign::Right, "➡");
+            ui.checkbox(&mut vertical, "Vertical");
+        });
+        if (font.as_str(), weight, align, vertical)
+            != (text.font.as_str(), text.weight, text.align, text.vertical)
+        {
+            s.doc.edit("Style du texte", |c| {
+                if let Some(LayerKind::Text(t)) = c.layers.get_mut(i).map(|l| &mut l.kind) {
+                    t.font = font;
+                    t.weight = weight;
+                    t.align = align;
+                    t.vertical = vertical;
+                }
+            });
+        }
+        // Presets appliqués.
+        if !text.animators.is_empty() {
+            ui.separator();
+            ui.label(RichText::new("Animations").strong());
+        }
+        let mut remove = None;
+        let mut retime: Option<(usize, f64)> = None;
+        for (k, a) in text.animators.iter().enumerate() {
+            ui.horizontal(|ui| {
+                match a {
+                    TextAnimator::Preset(p) => {
+                        ui.label(format!("✨ {}", p.name()));
+                        let timing = p.timing();
+                        if let Some(mut b) = timing.start_beats {
+                            if ui
+                                .add(
+                                    egui::DragValue::new(&mut b)
+                                        .speed(0.05)
+                                        .prefix("début ")
+                                        .suffix(" temps"),
+                                )
+                                .changed()
+                            {
+                                retime = Some((k, b));
+                            }
+                        } else if let Some(mut st) = timing.start {
+                            if ui
+                                .add(
+                                    egui::DragValue::new(&mut st)
+                                        .speed(0.01)
+                                        .prefix("début ")
+                                        .suffix(" s"),
+                                )
+                                .changed()
+                            {
+                                retime = Some((k, st));
+                            }
+                        }
+                    }
+                    TextAnimator::Animator(an) => {
+                        ui.label(format!("🔧 {}", an.name));
+                    }
+                }
+                if ui.small_button("✖").clicked() {
+                    remove = Some(k);
+                }
+            });
+        }
+        if let Some(k) = remove {
+            s.doc.edit("Retirer une animation", |c| {
+                if let Some(LayerKind::Text(t)) = c.layers.get_mut(i).map(|l| &mut l.kind) {
+                    t.animators.remove(k);
+                }
+            });
+        }
+        if let Some((k, v)) = retime {
+            s.doc.gesture("Début de l'animation", |c| {
+                if let Some(LayerKind::Text(t)) = c.layers.get_mut(i).map(|l| &mut l.kind)
+                    && let Some(TextAnimator::Preset(p)) = t.animators.get_mut(k)
+                {
+                    let beats = p.timing().start_beats.is_some();
+                    p.set_start(v, beats);
+                }
+            });
+        }
+    }
+    ui.separator();
+    ui.label(RichText::new("Transform").strong());
+    ui.label(
+        RichText::new("Les valeurs s'éditent dans la timeline (P, S, R, T, A).")
+            .small()
+            .color(Color32::GRAY),
+    );
+    let tempo = comp.tempo;
+    ui.label(format!(
+        "Début {:.3} s · fin {:.3} s",
+        layer.in_time(tempo.as_ref()),
+        layer.out_time(tempo.as_ref(), comp.duration)
+    ));
+}
+
+pub fn presets(ui: &mut egui::Ui, s: &mut State) {
+    ui.label(RichText::new("Presets de texte").strong());
+    ui.label(RichText::new("Clic : appliquer au calque texte sélectionné, au temps courant. Survol : aperçu. Glisser sur un calque de la timeline possible aussi.").small().color(Color32::GRAY));
+    let target = s.selected_layer().filter(|&i| {
+        s.doc
+            .comp()
+            .and_then(|c| c.layers.get(i))
+            .is_some_and(|l| matches!(l.kind, LayerKind::Text(_)))
+    });
+    let mut hovered = None;
+    egui::Grid::new("presets")
+        .num_columns(2)
+        .spacing([6.0, 6.0])
+        .show(ui, |ui| {
+            for (n, (label, ident)) in PRESETS.iter().enumerate() {
+                let r = ui.add_enabled(
+                    target.is_some(),
+                    egui::Button::new(*label).min_size(egui::vec2(120.0, 26.0)),
+                );
+                if r.hovered() {
+                    hovered = Some(*ident);
+                }
+                if r.clicked()
+                    && let Some(i) = target
+                {
+                    apply_preset(s, i, ident);
+                }
+                if n % 2 == 1 {
+                    ui.end_row();
+                }
+            }
+        });
+    if target.is_none() {
+        ui.label(
+            RichText::new("Sélectionnez un calque texte.")
+                .italics()
+                .color(Color32::GRAY),
+        );
+    }
+    // Aperçu au survol : le preset joue en boucle dans le viewer.
+    match (hovered, target) {
+        (Some(ident), Some(i)) => {
+            if s.preview.as_ref().is_none_or(|p| p.ident != ident) {
+                let mut project = s.doc.project.clone();
+                let t = s.time;
+                let mut len = 2.0;
+                if let Some(c) = project.comps.get_mut(&s.doc.comp_id) {
+                    let tempo = c.tempo;
+                    if let Some(l) = c.layers.get_mut(i) {
+                        let local = l.local_time(t, tempo.as_ref());
+                        if let Some(p) = edit::preset(ident, local, tempo.as_ref()) {
+                            edit::apply_preset(l, p);
+                        }
+                    }
+                    len = tempo.map_or(2.0, |tp| tp.beat_duration() * 4.0) + 0.5;
+                }
+                let id = s.new_preview_id();
+                s.preview = Some(Preview {
+                    project,
+                    id,
+                    ident,
+                    start: t,
+                    len,
+                    since: Instant::now(),
+                });
+            }
+        }
+        _ => s.preview = None,
+    }
+}
+
+fn apply_preset(s: &mut State, i: usize, ident: &str) {
+    let t = s.time;
+    s.preview = None;
+    s.doc.edit("Appliquer un preset", |c| {
+        let tempo = c.tempo;
+        if let Some(l) = c.layers.get_mut(i) {
+            let local = l.local_time(t, tempo.as_ref());
+            if let Some(p) = edit::preset(ident, local, tempo.as_ref()) {
+                edit::apply_preset(l, p);
+            }
+        }
+    });
+}
+
+pub fn history(ui: &mut egui::Ui, s: &mut State) {
+    ui.label(RichText::new("Historique").strong());
+    let labels: Vec<String> = s.doc.history.labels().map(str::to_owned).collect();
+    if labels.is_empty() {
+        ui.label(
+            RichText::new("Aucune modification")
+                .italics()
+                .color(Color32::GRAY),
+        );
+    }
+    let n = labels.len();
+    for (k, l) in labels.iter().enumerate().rev() {
+        // Cliquer sur une étape annule tout ce qui suit.
+        if ui.selectable_label(k + 1 == n, l).clicked() {
+            for _ in 0..(n - k - 1) {
+                s.doc.undo();
+            }
+        }
+    }
+    if let Some(r) = s.doc.history.redo_label() {
+        ui.label(RichText::new(format!("↻ {r}")).color(Color32::GRAY));
+    }
+}
+
+/// Fenêtres flottantes : réglages de la comp.
+pub fn windows(ctx: &egui::Context, s: &mut State) {
+    if !s.comp_settings {
+        return;
+    }
+    let Some(comp) = s.doc.comp().cloned() else {
+        return;
+    };
+    let mut open = true;
+    let mut c = comp.clone();
+    let assets: Vec<String> = s.doc.project.assets.keys().cloned().collect();
+    let mut detect = false;
+    egui::Window::new("Réglages de la composition")
+        .open(&mut open)
+        .resizable(false)
+        .show(ctx, |ui| {
+            egui::Grid::new("comp").num_columns(2).show(ui, |ui| {
+                ui.label("Nom");
+                ui.text_edit_singleline(&mut c.name);
+                ui.end_row();
+                ui.label("Taille");
+                ui.horizontal(|ui| {
+                    ui.add(egui::DragValue::new(&mut c.size.0).range(16..=8192));
+                    ui.label("×");
+                    ui.add(egui::DragValue::new(&mut c.size.1).range(16..=8192));
+                    for (w, h) in [(1920, 1080), (1080, 1920), (1080, 1080), (3840, 2160)] {
+                        if ui.small_button(format!("{w}×{h}")).clicked() {
+                            c.size = (w, h);
+                        }
+                    }
+                });
+                ui.end_row();
+                ui.label("Cadence");
+                egui::ComboBox::from_id_salt("fps")
+                    .selected_text(format!("{:.3}", c.fps.fps()))
+                    .show_ui(ui, |ui| {
+                        for f in [
+                            FrameRate::FPS_24,
+                            FrameRate::FPS_30,
+                            FrameRate::FPS_60,
+                            FrameRate::NTSC_30,
+                        ] {
+                            ui.selectable_value(&mut c.fps, f, format!("{:.3}", f.fps()));
+                        }
+                    });
+                ui.end_row();
+                ui.label("Durée (s)");
+                ui.add(
+                    egui::DragValue::new(&mut c.duration)
+                        .range(0.1..=3600.0)
+                        .speed(0.1),
+                );
+                ui.end_row();
+                ui.label("Fond");
+                let mut rgba = c.bg.to_srgb();
+                if ui.color_edit_button_rgba_unmultiplied(&mut rgba).changed() {
+                    c.bg = Color::from_srgb(rgba[0], rgba[1], rgba[2], rgba[3]);
+                }
+                ui.end_row();
+                ui.label("Tempo");
+                ui.horizontal(|ui| {
+                    let mut on = c.tempo.is_some();
+                    ui.checkbox(&mut on, "");
+                    if on && c.tempo.is_none() {
+                        c.tempo = Some(Tempo::new(120.0, 0.0, 4));
+                    } else if !on {
+                        c.tempo = None;
+                    }
+                    if let Some(t) = c.tempo.as_mut() {
+                        ui.add(
+                            egui::DragValue::new(&mut t.bpm)
+                                .range(20.0..=400.0)
+                                .speed(0.01)
+                                .suffix(" BPM")
+                                .max_decimals(2),
+                        );
+                        ui.add(
+                            egui::DragValue::new(&mut t.offset)
+                                .speed(0.001)
+                                .prefix("décalage ")
+                                .suffix(" s")
+                                .max_decimals(3),
+                        );
+                        ui.add(
+                            egui::DragValue::new(&mut t.beats_per_bar)
+                                .range(1..=16)
+                                .suffix("/4"),
+                        );
+                    }
+                });
+                ui.end_row();
+                ui.label("Musique");
+                ui.horizontal(|ui| {
+                    let current = c
+                        .audio
+                        .as_ref()
+                        .map_or_else(|| "Aucune".to_owned(), |a| a.asset.clone());
+                    egui::ComboBox::from_id_salt("musique")
+                        .selected_text(current)
+                        .show_ui(ui, |ui| {
+                            if ui.selectable_label(c.audio.is_none(), "Aucune").clicked() {
+                                c.audio = None;
+                            }
+                            for a in &assets {
+                                if ui
+                                    .selectable_label(
+                                        c.audio.as_ref().is_some_and(|x| &x.asset == a),
+                                        a,
+                                    )
+                                    .clicked()
+                                {
+                                    c.audio = Some(kinetik_core::CompAudio {
+                                        asset: a.clone(),
+                                        start_in_file: 0.0,
+                                        fade_in: 0.0,
+                                        fade_out: 0.0,
+                                    });
+                                }
+                            }
+                        });
+                    if let Some(a) = c.audio.as_mut() {
+                        ui.add(
+                            egui::DragValue::new(&mut a.start_in_file)
+                                .speed(0.001)
+                                .prefix("début dans le fichier ")
+                                .suffix(" s")
+                                .max_decimals(3),
+                        );
+                        ui.add(
+                            egui::DragValue::new(&mut a.fade_out)
+                                .range(0.0..=10.0)
+                                .speed(0.01)
+                                .prefix("fondu ")
+                                .suffix(" s"),
+                        );
+                    }
+                });
+                ui.end_row();
+            });
+            if c.audio.is_some() && ui.button("Détecter le tempo de la musique").clicked() {
+                detect = true;
+            }
+        });
+    if c != comp {
+        s.doc.gesture("Réglages de la composition", |x| *x = c);
+    }
+    if !open {
+        s.comp_settings = false;
+        s.doc.end_gesture();
+        s.load_music();
+    }
+    if detect {
+        s.doc.end_gesture();
+        s.load_music();
+        s.request(Action::DetectTempo);
+    }
+    // Fin du geste quand aucun champ n'est saisi.
+    if !ctx.egui_is_using_pointer() && !ctx.egui_wants_keyboard_input() {
+        s.doc.end_gesture();
+    }
+}
