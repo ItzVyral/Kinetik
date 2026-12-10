@@ -74,6 +74,19 @@ fn is_v100(p: &Property<DVec2>) -> bool {
 fn is_v100x(p: &Property<DVec2>) -> bool {
     *p == v100x()
 }
+fn f3() -> Property<f64> {
+    Property::Static(3.0)
+}
+fn f10() -> Property<f64> {
+    Property::Static(10.0)
+}
+fn is_f3(p: &Property<f64>) -> bool {
+    *p == f3()
+}
+fn is_f10(p: &Property<f64>) -> bool {
+    *p == f10()
+}
+
 fn is_default<T: Default + PartialEq>(v: &T) -> bool {
     *v == T::default()
 }
@@ -123,6 +136,30 @@ pub enum PolystarKind {
     #[default]
     Star,
     Polygon,
+}
+
+/// Ordre des copies d'un Repeater.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum RepeaterComposite {
+    /// Chaque copie passe sous la précédente (défaut d'AE).
+    #[default]
+    Below,
+    /// Chaque copie passe au-dessus de la précédente.
+    Above,
+}
+
+/// Opération de Merge Paths.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum MergeMode {
+    /// Un seul chemin composé (union).
+    #[default]
+    Merge,
+    Add,
+    /// Le premier chemin moins les suivants.
+    Subtract,
+    Intersect,
+    /// Zones couvertes un nombre impair de fois.
+    Exclude,
 }
 
 /// Mode de Trim Paths quand il s'applique à plusieurs chemins.
@@ -255,6 +292,83 @@ pub enum ShapeItem {
         dashes: Vec<Property<f64>>,
         #[serde(default = "f0", skip_serializing_if = "is_f0")]
         dash_offset: Property<f64>,
+    },
+    /// Repeater : copies de tout ce qui est au-dessus dans le groupe (chemins **et** peintures).
+    /// La copie k (k = 0 … copies − 1, plus `offset`) reçoit k fois la transformation
+    /// `T(position) · T(ancrage) · R · S · T(−ancrage)` ; son opacité va de `start_opacity`
+    /// (première) à `end_opacity` (dernière), en %.
+    Repeater {
+        #[serde(default = "f3", skip_serializing_if = "is_f3")]
+        copies: Property<f64>,
+        #[serde(default = "f0", skip_serializing_if = "is_f0")]
+        offset: Property<f64>,
+        #[serde(default, skip_serializing_if = "is_default")]
+        composite: RepeaterComposite,
+        #[serde(default = "v0", skip_serializing_if = "is_v0")]
+        anchor: Property<DVec2>,
+        #[serde(default = "v100x", skip_serializing_if = "is_v100x")]
+        position: Property<DVec2>,
+        #[serde(default = "v100", skip_serializing_if = "is_v100")]
+        scale: Property<DVec2>,
+        #[serde(default = "f0", skip_serializing_if = "is_f0")]
+        rotation: Property<f64>,
+        #[serde(default = "f100", skip_serializing_if = "is_f100")]
+        start_opacity: Property<f64>,
+        #[serde(default = "f100", skip_serializing_if = "is_f100")]
+        end_opacity: Property<f64>,
+    },
+    /// Offset Paths : grossit (montant positif) ou rétrécit les chemins fermés, avec joints.
+    OffsetPaths {
+        amount: Property<f64>,
+        #[serde(default, skip_serializing_if = "is_default")]
+        join: LineJoin,
+        #[serde(default = "f4", skip_serializing_if = "is_f4")]
+        miter_limit: Property<f64>,
+    },
+    /// Round Corners : arrondit les sommets anguleux (rayon en px).
+    RoundCorners { radius: Property<f64> },
+    /// Zig Zag : `ridges` dents par segment, d'amplitude `size` ; `smooth` : points lisses.
+    ZigZag {
+        #[serde(default = "f10", skip_serializing_if = "is_f10")]
+        size: Property<f64>,
+        #[serde(default = "f5", skip_serializing_if = "is_f5")]
+        ridges: Property<f64>,
+        #[serde(default, skip_serializing_if = "not")]
+        smooth: bool,
+    },
+    /// Pucker & Bloat (%) : négatif creuse, positif gonfle.
+    PuckerBloat { amount: Property<f64> },
+    /// Twist : rotation proportionnelle à la distance au centre (`angle` en degrés au point le
+    /// plus éloigné).
+    Twist {
+        angle: Property<f64>,
+        #[serde(default = "v0", skip_serializing_if = "is_v0")]
+        center: Property<DVec2>,
+    },
+    /// Wiggle Paths : bruit déterministe sur les sommets (après subdivision en `detail` parties
+    /// par segment), `speed` ondulations par seconde, `correlation` en %.
+    WigglePaths {
+        #[serde(default = "f10", skip_serializing_if = "is_f10")]
+        size: Property<f64>,
+        #[serde(default = "f3", skip_serializing_if = "is_f3")]
+        detail: Property<f64>,
+        #[serde(default = "f2", skip_serializing_if = "is_f2")]
+        speed: Property<f64>,
+        #[serde(default = "f50", skip_serializing_if = "is_f50")]
+        correlation: Property<f64>,
+        #[serde(default = "f0", skip_serializing_if = "is_f0")]
+        temporal_phase: Property<f64>,
+        #[serde(default = "f0", skip_serializing_if = "is_f0")]
+        spatial_phase: Property<f64>,
+        #[serde(default, skip_serializing_if = "is_default")]
+        seed: u32,
+        #[serde(default, skip_serializing_if = "not")]
+        smooth: bool,
+    },
+    /// Merge Paths : combine les chemins au-dessus en un seul (booléens).
+    MergePaths {
+        #[serde(default, skip_serializing_if = "is_default")]
+        mode: MergeMode,
     },
     /// Trim Paths : `start`/`end` en %, `offset` en degrés (360° = un tour).
     TrimPaths {

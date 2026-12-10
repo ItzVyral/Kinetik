@@ -35,8 +35,8 @@ pub use path_svg::ParsePathError;
 pub use project::{Asset, Project};
 pub use property::{Keyframe, Property};
 pub use shape::{
-    FillRule, GradientKind, LineCap, LineJoin, PolystarKind, ShapeGroup, ShapeItem, ShapeLayer,
-    TrimMode,
+    FillRule, GradientKind, LineCap, LineJoin, MergeMode, PolystarKind, RepeaterComposite,
+    ShapeGroup, ShapeItem, ShapeLayer, TrimMode,
 };
 pub use text::{
     Animator, BasedOn, PresetTiming, RangeSelector, Selector, SelectorMode, SelectorShape,
