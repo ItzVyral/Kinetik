@@ -83,6 +83,16 @@ enum Cmd {
         #[arg(long, default_value_t = 0.0)]
         first_beat: f64,
     },
+    /// Importe un SVG en calque de forme, dans un nouveau projet (comp à la taille du SVG).
+    ImportSvg {
+        svg: PathBuf,
+        /// Projet .kinetik à écrire.
+        #[arg(short, long)]
+        output: PathBuf,
+        /// Couleur de fond de la comp.
+        #[arg(long, default_value = "#FFFFFF")]
+        bg: String,
+    },
     /// Analyse une piste audio : tempo, phase, premier temps fort, sections, écarts à la grille.
     Analyze {
         /// Fichier audio (MP3, AAC, FLAC, WAV, Ogg).
@@ -436,6 +446,35 @@ fn analyze(path: &Path, beats: bool) -> Result<()> {
     Ok(())
 }
 
+fn import_svg(svg: &Path, output: &Path, bg: &str) -> Result<()> {
+    let data = std::fs::read(svg).map_err(|e| format!("{} : {e}", svg.display()))?;
+    let (shape, (w, h)) = kinetik_io::import_svg(&data).map_err(|e| e.to_string())?;
+    let name = svg
+        .file_stem()
+        .map_or_else(|| "SVG".into(), |s| s.to_string_lossy().into_owned());
+    let mut comp = Composition::new(
+        name.clone(),
+        (w.ceil().max(1.0) as u32, h.ceil().max(1.0) as u32),
+        kinetik_core::FrameRate(30, 1),
+        5.0,
+    );
+    comp.bg = kinetik_core::Color::from_hex(bg).map_err(|e| e.to_string())?;
+    let groups = shape.groups.len();
+    comp.layers.push(kinetik_core::Layer::new(
+        name,
+        kinetik_core::LayerKind::Shape(shape),
+    ));
+    let mut project = Project::new();
+    project.comps.insert("main".into(), comp);
+    kinetik_io::save_project(output, &project).map_err(|e| e.to_string())?;
+    println!(
+        "{} : {groups} groupes → {}",
+        svg.display(),
+        output.display()
+    );
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let result = match &cli.command {
@@ -462,6 +501,7 @@ fn main() -> ExitCode {
             },
         ),
         Cmd::Info { project } => info(project),
+        Cmd::ImportSvg { svg, output, bg } => import_svg(svg, output, bg),
         Cmd::Analyze { audio, beats } => analyze(audio, *beats),
         Cmd::SyncReport {
             video,
