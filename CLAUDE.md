@@ -60,6 +60,7 @@ cd packaging/arch && makepkg -si      # installer sur Arch
 | Motion blur, rendu, export | `docs/after-effects/06-motion-blur-rendu.md` |
 | Expressions | `docs/after-effects/07-expressions.md` |
 | Interface et raccourcis | `docs/after-effects/08-interface-et-raccourcis.md` |
+| Correction colorimétrique (niveaux, courbes…) | `docs/after-effects/09-couleur.md` |
 | Architecture, modèle de données, pipeline | `docs/engine/architecture.md` |
 | Synchro musicale (leçons apprises !) | `docs/engine/audio-sync.md` |
 | Format de projet | `docs/engine/format-projet.md` |
