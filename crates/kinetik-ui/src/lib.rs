@@ -7,3 +7,4 @@ pub mod history;
 pub mod palette;
 pub mod props;
 pub mod ruler;
+pub mod transitions;
