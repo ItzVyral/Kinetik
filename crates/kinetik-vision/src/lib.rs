@@ -4,6 +4,7 @@
 //! Le modèle n'est pas livré : il se trouve dans [`model_dir`] (`isnetis.onnx`, 176 Mo).
 //! Copyright (c) 2026 ItzVyral — PolyForm Noncommercial 1.0.0.
 
+pub mod roto;
 pub mod video;
 
 use std::path::{Path, PathBuf};
