@@ -312,6 +312,8 @@ pub enum PropId {
         index: usize,
         field: EffectField,
     },
+    /// Remappage temporel (métrage, précomp) : instant du contenu, en secondes.
+    TimeRemap,
 }
 
 impl PropId {
@@ -323,6 +325,7 @@ impl PropId {
             PropId::TextFill => "Couleur",
             PropId::Shape { field, .. } => field.label(),
             PropId::Effect { field, .. } => field.label(),
+            PropId::TimeRemap => "Remappage temporel",
         }
     }
 }
@@ -889,6 +892,7 @@ pub fn prop<'a>(layer: &'a Layer, id: &PropId) -> Option<&'a dyn Animated> {
             }
         }
         (PropId::Effect { index, field }, _) => effect_field(layer.effects.get(*index)?, *field),
+        (PropId::TimeRemap, _) => layer.time_remap.as_ref().map(|p| p as &dyn Animated),
         _ => None,
     }
 }
@@ -912,6 +916,7 @@ pub fn prop_mut<'a>(layer: &'a mut Layer, id: &PropId) -> Option<&'a mut dyn Ani
         (PropId::Effect { index, field }, _) => {
             effect_field_mut(layer.effects.get_mut(*index)?, *field)
         }
+        (PropId::TimeRemap, _) => layer.time_remap.as_mut().map(|p| p as &mut dyn Animated),
         _ => None,
     }
 }
@@ -966,6 +971,13 @@ fn group_rows_with_transform(
 /// Arbre des propriétés d'un calque, dans l'ordre de la timeline d'AE (contenu puis Transform).
 pub fn rows(layer: &Layer) -> Vec<Row> {
     let mut out = Vec::new();
+    // Comme AE : le remappage temporel vient en tête, au niveau du calque.
+    if layer.time_remap.is_some() {
+        out.push(Row::Prop {
+            id: PropId::TimeRemap,
+            depth: 0,
+        });
+    }
     match &layer.kind {
         LayerKind::Text(t) => {
             out.push(Row::Header {
