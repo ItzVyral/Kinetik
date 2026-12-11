@@ -2,8 +2,10 @@
 
 pub mod bands;
 pub mod decode;
+pub mod hits;
 mod mp4edit;
 pub mod player;
+pub mod stems;
 pub mod sync;
 pub mod tempo;
 pub mod waveform;

@@ -63,6 +63,7 @@ cd packaging/arch && makepkg -si      # installer sur Arch
 | Correction colorimétrique (niveaux, courbes…) | `docs/after-effects/09-couleur.md` |
 | Architecture, modèle de données, pipeline | `docs/engine/architecture.md` |
 | Synchro musicale (leçons apprises !) | `docs/engine/audio-sync.md` |
+| Pistes séparées, frappes (kick, snare…) | `docs/engine/frappes-et-pistes.md` |
 | Format de projet | `docs/engine/format-projet.md` |
 | Style visuel et templates | `docs/product/style-kinetic-guide.md` |
 | Matrice de parité AE / roadmap | `docs/product/fonctionnalites-et-parite-ae.md` |
