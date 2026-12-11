@@ -46,7 +46,7 @@ pub use text::{
     SelectorUnits, StaggerCurve, StaggerOrder, TextAlign, TextAnimator, TextGradient, TextLayer,
     TextPreset, TextStroke, WipeDirection,
 };
-pub use time::{FrameRate, Tempo, resolve_time};
+pub use time::{FrameRate, MAX_TEMPO_CHANGES, Tempo, TempoChange, TempoChanges, resolve_time};
 pub use transform::Transform;
 
 /// Version du format de projet `.kinetik` produit par cette version du moteur.
