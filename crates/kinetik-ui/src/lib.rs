@@ -4,6 +4,7 @@ pub mod app;
 pub mod doc;
 pub mod edit;
 pub mod history;
+pub mod montage;
 pub mod palette;
 pub mod props;
 pub mod ruler;
