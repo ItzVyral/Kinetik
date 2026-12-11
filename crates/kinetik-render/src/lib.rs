@@ -8,6 +8,7 @@ mod expr;
 pub mod footage;
 pub mod gpu;
 pub mod image;
+pub mod interp;
 mod offscreen;
 pub mod parallel;
 mod project;
