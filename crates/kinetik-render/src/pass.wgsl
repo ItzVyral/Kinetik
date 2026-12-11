@@ -1,5 +1,6 @@
 // Passes d'effets sur un calque rendu hors écran (RGBA8 sRGB, alpha droit → même format), dans
-// l'ordre de la pile d'effets : copie, Tint, seuil (Glow), flou directionnel, Turbulent Displace.
+// l'ordre de la pile d'effets : copie, Tint, seuil (Glow), flou directionnel, Turbulent Displace,
+// table de couleur par canal, teinte et saturation (docs/after-effects/09-couleur.md).
 
 struct Params {
     kind: u32,
@@ -9,6 +10,8 @@ struct Params {
     a: vec4<f32>,
     b: vec4<f32>,
     c: vec4<f32>,
+    // Table de couleur : (maître, rouge, vert, bleu) en 65 points de 0 à 1.
+    lut: array<vec4<f32>, 65>,
 }
 
 @group(0) @binding(0) var src: texture_2d<f32>;
@@ -89,6 +92,58 @@ fn fbm(x: vec2<f32>, octaves: u32, seed: u32) -> f32 {
     return sum / total;
 }
 
+// Valeur de la colonne `ch` de la table en `x` (interpolation linéaire).
+fn lut_at(x: f32, ch: u32) -> f32 {
+    let f = clamp(x, 0.0, 1.0) * 64.0;
+    let i = min(u32(floor(f)), 63u);
+    let t = f - f32(i);
+    return mix(p.lut[i][ch], p.lut[i + 1u][ch], t);
+}
+
+fn rgb_to_hsl(c: vec3<f32>) -> vec3<f32> {
+    let mx = max(c.r, max(c.g, c.b));
+    let mn = min(c.r, min(c.g, c.b));
+    let l = (mx + mn) / 2.0;
+    let d = mx - mn;
+    if (d < 1e-6) {
+        return vec3<f32>(0.0, 0.0, l);
+    }
+    let s = d / (1.0 - abs(2.0 * l - 1.0));
+    var h: f32;
+    if (mx == c.r) {
+        h = (c.g - c.b) / d;
+        if (h < 0.0) {
+            h += 6.0;
+        }
+    } else if (mx == c.g) {
+        h = (c.b - c.r) / d + 2.0;
+    } else {
+        h = (c.r - c.g) / d + 4.0;
+    }
+    return vec3<f32>(h / 6.0, s, l);
+}
+
+fn hsl_to_rgb(hsl: vec3<f32>) -> vec3<f32> {
+    let c = (1.0 - abs(2.0 * hsl.z - 1.0)) * hsl.y;
+    let h = fract(hsl.x) * 6.0;
+    let x = c * (1.0 - abs(h % 2.0 - 1.0));
+    var rgb: vec3<f32>;
+    if (h < 1.0) {
+        rgb = vec3<f32>(c, x, 0.0);
+    } else if (h < 2.0) {
+        rgb = vec3<f32>(x, c, 0.0);
+    } else if (h < 3.0) {
+        rgb = vec3<f32>(0.0, c, x);
+    } else if (h < 4.0) {
+        rgb = vec3<f32>(0.0, x, c);
+    } else if (h < 5.0) {
+        rgb = vec3<f32>(x, 0.0, c);
+    } else {
+        rgb = vec3<f32>(c, 0.0, x);
+    }
+    return rgb + (hsl.z - c / 2.0);
+}
+
 @compute @workgroup_size(16, 16)
 fn apply(@builtin(global_invocation_id) id: vec3<u32>) {
     let size = vec2<i32>(textureDimensions(src));
@@ -130,6 +185,27 @@ fn apply(@builtin(global_invocation_id) id: vec3<u32>) {
             let q = (x + p.a.zw) / max(p.a.y, 1e-3) + p.b.xy + vec2<f32>(p.b.z * 1.7, p.b.z);
             let d = vec2<f32>(fbm(q, p.octaves, p.seed), fbm(q + vec2<f32>(19.1, 7.3), p.octaves, p.seed + 7u));
             out = unpremul(bilinear(x + d * p.a.x));
+        }
+        case 5u: {
+            // Courbe du canal, puis courbe maître.
+            let r = lut_at(lut_at(out.r, 1u), 0u);
+            let g = lut_at(lut_at(out.g, 2u), 0u);
+            let b = lut_at(lut_at(out.b, 3u), 0u);
+            out = vec4<f32>(r, g, b, out.a);
+        }
+        case 6u: {
+            // a.x : teinte (degrés), a.y : saturation, a.z : luminosité (−100 à 100).
+            var hsl = rgb_to_hsl(out.rgb);
+            hsl.x = hsl.x + p.a.x / 360.0;
+            hsl.y = clamp(hsl.y * (1.0 + p.a.y / 100.0), 0.0, 1.0);
+            var rgb = hsl_to_rgb(hsl);
+            let l = p.a.z / 100.0;
+            if (l > 0.0) {
+                rgb = rgb + (1.0 - rgb) * l;
+            } else {
+                rgb = rgb * (1.0 + l);
+            }
+            out = vec4<f32>(clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)), out.a);
         }
         default: {}
     }

@@ -1124,8 +1124,8 @@ fn content_effects(
     }
 }
 
-/// Passes GPU d'un calque (Tint, flou directionnel, Turbulent Displace) dans l'ordre de la
-/// pile, et la marge (px de sortie) dont elles débordent.
+/// Passes GPU d'un calque (Tint, corrections colorimétriques, flou directionnel, Turbulent
+/// Displace) dans l'ordre de la pile, et la marge (px de sortie) dont elles débordent.
 fn pixel_passes(layer: &Layer, t: f64, tempo: Option<&Tempo>, scale: f64) -> (Vec<Pass>, f64) {
     let v = |p: &kinetik_core::Property<f64>| kinetik_anim::value_at(p, t, tempo);
     let srgb = |c: Color| {
@@ -1144,6 +1144,52 @@ fn pixel_passes(layer: &Layer, t: f64, tempo: Option<&Tempo>, scale: f64) -> (Ve
                 black: srgb(kinetik_anim::value_at(black, t, tempo)),
                 white: srgb(kinetik_anim::value_at(white, t, tempo)),
                 amount: (v(amount) / 100.0).clamp(0.0, 1.0) as f32,
+            }),
+            Effect::Levels {
+                input_black,
+                input_white,
+                gamma,
+                output_black,
+                output_white,
+            } => passes.push(Pass::Lut(Box::new(crate::color_fx::levels(
+                v(input_black),
+                v(input_white),
+                v(gamma),
+                v(output_black),
+                v(output_white),
+            )))),
+            Effect::Curves {
+                rgb,
+                red,
+                green,
+                blue,
+            } => passes.push(Pass::Lut(Box::new(crate::color_fx::curves(
+                rgb, red, green, blue,
+            )))),
+            Effect::Exposure {
+                exposure,
+                offset,
+                gamma,
+            } => passes.push(Pass::Lut(Box::new(crate::color_fx::exposure(
+                v(exposure),
+                v(offset),
+                v(gamma),
+            )))),
+            Effect::BrightnessContrast {
+                brightness,
+                contrast,
+            } => passes.push(Pass::Lut(Box::new(crate::color_fx::brightness_contrast(
+                v(brightness),
+                v(contrast),
+            )))),
+            Effect::HueSaturation {
+                hue,
+                saturation,
+                lightness,
+            } => passes.push(Pass::HueSaturation {
+                hue: v(hue) as f32,
+                saturation: v(saturation).clamp(-100.0, 100.0) as f32,
+                lightness: v(lightness).clamp(-100.0, 100.0) as f32,
             }),
             Effect::DirectionalBlur { direction, length } => {
                 let sigma = v(length).max(0.0) / 2.0 * scale;
@@ -1387,7 +1433,7 @@ pub struct Offscreen {
 }
 
 /// Passe d'effet sur un calque rendu hors écran (couleurs sRGB de 0 à 1).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Pass {
     Copy,
     /// Tint : la luminance va de `black` à `white`, mélangée à l'original selon `amount`.
@@ -1402,6 +1448,15 @@ pub enum Pass {
     Directional {
         dir: [f32; 2],
         sigma: f32,
+    },
+    /// Table de couleur par canal (niveaux, courbes, exposition, luminosité/contraste ;
+    /// `09-couleur.md` §1).
+    Lut(Box<crate::color_fx::Lut>),
+    /// Teinte (degrés), saturation et luminosité (−100 à 100) ; `09-couleur.md` §6.
+    HueSaturation {
+        hue: f32,
+        saturation: f32,
+        lightness: f32,
     },
     /// Turbulent Displace : `amount` px, motif de `size` px, `origin` de la zone dans le repère
     /// du motif, `evolution` en tours.

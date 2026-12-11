@@ -8,6 +8,8 @@ use crate::scene::{Frame, Offscreen, PaintJob, Pass};
 use vello::peniko::Color as PenikoColor;
 use vello::{AaConfig, RenderParams, Renderer, wgpu};
 
+/// Taille des paramètres de `pass.wgsl` : en-tête, trois `vec4`, puis la table de couleur.
+const PASS_PARAMS: usize = 64 + crate::color_fx::LUT_N * 16;
 /// Textures d'un rendu hors écran, réutilisées d'une image à l'autre.
 struct Slot {
     width: u32,
@@ -205,7 +207,7 @@ impl Blur {
 
     /// Paramètres de `pass.wgsl` (disposition de `Params`).
     fn pass_params(device: &wgpu::Device, queue: &wgpu::Queue, pass: &Pass) -> wgpu::Buffer {
-        let mut b = [0u8; 64];
+        let mut b = [0u8; PASS_PARAMS];
         let mut put = |at: usize, v: [u8; 4]| b[at..at + 4].copy_from_slice(&v);
         let (kind, octaves, seed, a, bb, c): (u32, u32, u32, [f32; 4], [f32; 4], [f32; 4]) =
             match *pass {
@@ -223,6 +225,19 @@ impl Blur {
                     [amount, 0.0, 0.0, 0.0],
                 ),
                 Pass::Threshold(t) => (2, 0, 0, [t, 0.0, 0.0, 0.0], [0.0; 4], [0.0; 4]),
+                Pass::Lut(_) => (5, 0, 0, [0.0; 4], [0.0; 4], [0.0; 4]),
+                Pass::HueSaturation {
+                    hue,
+                    saturation,
+                    lightness,
+                } => (
+                    6,
+                    0,
+                    0,
+                    [hue, saturation, lightness, 0.0],
+                    [0.0; 4],
+                    [0.0; 4],
+                ),
                 Pass::Directional { dir, sigma } => {
                     (3, 0, 0, [dir[0], dir[1], sigma, 0.0], [0.0; 4], [0.0; 4])
                 }
@@ -249,9 +264,14 @@ impl Blur {
         for (k, v) in a.iter().chain(&bb).chain(&c).enumerate() {
             put(16 + 4 * k, v.to_le_bytes());
         }
+        if let Pass::Lut(lut) = pass {
+            for (k, v) in lut.iter().flatten().enumerate() {
+                put(64 + 4 * k, v.to_le_bytes());
+            }
+        }
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("kinetik-pass-params"),
-            size: 64,
+            size: PASS_PARAMS as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
