@@ -164,7 +164,7 @@ pub fn add_media(
             sha256: None,
             size: Some(media.size),
             duration: media.duration,
-            marks: None,
+            ..Default::default()
         },
     );
     id

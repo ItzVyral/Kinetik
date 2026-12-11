@@ -833,6 +833,7 @@ impl eframe::App for KinetikApp {
             || s.queue.busy()
             || s.segment.is_some()
             || s.hits_job.is_some()
+            || s.library.shots.is_some()
             || s.music
                 .as_ref()
                 .is_some_and(|m| m.is_loading() || m.is_analyzing())
@@ -1310,6 +1311,7 @@ impl State {
         export::poll(self);
         segment::poll(self);
         hits::poll(self);
+        library::poll_shots(self);
         match self.autosave.tick(&self.doc) {
             Ok(Some(p)) => self.set_status(format!("Sauvegarde automatique : {}", p.display())),
             Err(e) => self.set_status(format!("Sauvegarde automatique impossible : {e}")),

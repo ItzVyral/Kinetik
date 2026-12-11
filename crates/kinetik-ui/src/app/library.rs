@@ -6,10 +6,14 @@ use super::State;
 use crate::edit;
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
 /// Clip glissé depuis la bibliothèque (identifiant d'asset).
 #[derive(Debug, Clone)]
 pub struct DraggedClip(pub String);
+
+/// Résultat attendu d'un découpage en plans (rempli par son fil).
+pub type ShotsSlot = Arc<Mutex<Option<Result<Vec<(f64, f64)>, String>>>>;
 
 /// État du panneau.
 #[derive(Debug, Clone, Default)]
@@ -20,6 +24,8 @@ pub struct LibraryState {
     pub scrub: f64,
     /// Le pointeur est sur le panneau (I et O posent alors les points du clip).
     pub hovered: bool,
+    /// Découpage en plans en cours : clip et résultat attendu.
+    pub shots: Option<(String, ShotsSlot)>,
 }
 
 const CARD_W: f32 = 168.0;
@@ -146,6 +152,40 @@ pub fn auto_montage(s: &mut State) {
         } else {
             "Montage auto prêt : coupes sur les temps, sur la grosse caisse quand ça s'emballe"
         });
+    }
+}
+
+/// Fin du découpage en plans : un clip par plan (même fichier, points d'entrée et de sortie).
+pub fn poll_shots(s: &mut State) {
+    let Some((id, slot)) = s.library.shots.as_ref() else {
+        return;
+    };
+    let Some(result) = slot.lock().ok().and_then(|mut o| o.take()) else {
+        return;
+    };
+    let id = id.clone();
+    s.library.shots = None;
+    match result {
+        Ok(shots) if shots.len() > 1 => {
+            let n = shots.len();
+            s.doc.edit_project("Découper en plans", |p| {
+                let Some(base) = p.assets.get(&id).cloned() else {
+                    return;
+                };
+                let stem = std::path::Path::new(&base.path)
+                    .file_stem()
+                    .map_or_else(|| id.clone(), |x| x.to_string_lossy().into_owned());
+                for (k, (a, b)) in shots.iter().enumerate() {
+                    let mut asset = base.clone();
+                    asset.marks = Some((*a, *b));
+                    asset.label = Some(format!("{stem} — plan {}", k + 1));
+                    p.assets.insert(format!("{id}_plan{:03}", k + 1), asset);
+                }
+            });
+            s.set_status(format!("{n} plans ajoutés à la bibliothèque"));
+        }
+        Ok(_) => s.set_status("Un seul plan détecté"),
+        Err(e) => s.set_status(format!("Découpage en plans : {e}")),
     }
 }
 
@@ -286,6 +326,29 @@ fn monitor(
             );
         });
     }
+    ui.horizontal(|ui| {
+        let busy = s.library.shots.is_some();
+        if ui
+            .add_enabled(!busy && dur > 0.0, egui::Button::new("Découper en plans"))
+            .on_hover_text("Détecte les changements de plan : chaque plan devient un clip")
+            .clicked()
+            && let Some(p) = path.clone()
+        {
+            let slot = Arc::new(Mutex::new(None));
+            let out = Arc::clone(&slot);
+            std::thread::spawn(move || {
+                let r = kinetik_vision::shots::detect(&p, &mut |_| true);
+                if let Ok(mut o) = out.lock() {
+                    *o = Some(r);
+                }
+            });
+            s.library.shots = Some((id.to_owned(), slot));
+        }
+        if busy {
+            ui.spinner();
+            ui.label(RichText::new("Détection des plans…").small());
+        }
+    });
     if ui.button("Ajouter à la comp, au temps courant").clicked() {
         let t = s.time;
         place(s, id, t);
@@ -345,10 +408,18 @@ fn card(
         ),
         StrokeKind::Inside,
     );
-    let name = path
-        .as_ref()
-        .and_then(|p| p.file_name())
-        .map_or_else(|| id.to_owned(), |n| n.to_string_lossy().into_owned());
+    let name = s
+        .doc
+        .project
+        .assets
+        .get(id)
+        .and_then(|a| a.label.clone())
+        .or_else(|| {
+            path.as_ref()
+                .and_then(|p| p.file_name())
+                .map(|n| n.to_string_lossy().into_owned())
+        })
+        .unwrap_or_else(|| id.to_owned());
     p.text(
         Pos2::new(rect.left() + 2.0, img.bottom() + 4.0),
         egui::Align2::LEFT_TOP,

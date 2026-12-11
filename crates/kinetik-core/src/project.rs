@@ -21,6 +21,9 @@ pub struct Asset {
     /// utilisée quand on le glisse dans une composition.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub marks: Option<(f64, f64)>,
+    /// Nom affiché dans la bibliothèque (plans découpés d'un même fichier…).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
 }
 
 /// Projet Kinetik. Les maps sont ordonnées (`BTreeMap`) pour une écriture déterministe.
