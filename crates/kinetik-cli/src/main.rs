@@ -107,6 +107,8 @@ enum Cmd {
         #[arg(long)]
         duration: Option<f64>,
     },
+    /// Détecte les plans d'une vidéo (début et fin de chacun, en secondes).
+    Shots { video: PathBuf },
     /// Sépare une musique en pistes (batterie, basse, voix, autre), en WAV flottants.
     Stems {
         audio: PathBuf,
@@ -604,6 +606,24 @@ fn segment(
     Ok(())
 }
 
+fn shots(video: &Path) -> Result<()> {
+    let clock = Instant::now();
+    let shots = kinetik_vision::shots::detect(video, &mut |n| {
+        eprint!("\rimage {n}");
+        true
+    })?;
+    eprintln!();
+    for (k, (a, b)) in shots.iter().enumerate() {
+        println!("plan {:>3} : {a:>8.3} → {b:>8.3} s ({:.2} s)", k + 1, b - a);
+    }
+    eprintln!(
+        "{} plans en {:.1} s",
+        shots.len(),
+        clock.elapsed().as_secs_f64()
+    );
+    Ok(())
+}
+
 /// Décode et sépare `audio` (pistes de [`kinetik_audio::stems`]).
 fn separate(audio: &Path) -> Result<kinetik_audio::stems::Stems> {
     eprintln!("décodage de {}", audio.display());
@@ -954,6 +974,7 @@ fn main() -> ExitCode {
             frame,
             threads,
         } => segment(video, output, *start, *duration, *frame, *threads),
+        Cmd::Shots { video } => shots(video),
         Cmd::Stems { audio, output } => separate(audio).and_then(|s| write_stems(&s, output)),
         Cmd::Hits {
             audio,
