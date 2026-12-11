@@ -1,0 +1,63 @@
+(
+  version: 1,
+  comps: {
+    "main": (
+      name: "Particules : pétales sur chaque grosse caisse, étincelles nées des contours d'un texte",
+      size: (640, 360),
+      fps: (30, 1),
+      duration: 2.0,
+      bg: "#140C18",
+      tempo: (bpm: 120.0, offset: 0.0, beats_per_bar: 4),
+      hits: [(kind: Kick, times: [0.5, 1.0])],
+      layers: [
+        (
+          id: 3,
+          name: "étincelles",
+          kind: Particles((
+            shape: Spark,
+            colors: ["#FFE08A", "#FFFFFF"],
+            emitter: Layer(2),
+            rate: 400.0,
+            lifetime: 0.6,
+            speed: 120.0,
+            size: 6.0,
+            gravity: (0.0, 300.0),
+            seed: 11,
+          )),
+        ),
+        (
+          id: 2,
+          name: "texte émetteur",
+          kind: Text((
+            text: "KICK",
+            font: "Dela Gothic One",
+            size: 120.0,
+            fill: "#FF3B6B",
+            align: Center,
+          )),
+          transform: (position: (320.0, 230.0)),
+        ),
+        (
+          id: 1,
+          name: "pétales",
+          kind: Particles((
+            shape: Petal,
+            colors: ["#FFB7D0", "#FF8FB8", "#FFE3EE"],
+            emitter: Point((320.0, 180.0)),
+            rate: 0.0,
+            bursts: Hits(kind: Kick, count: 60),
+            lifetime: 1.2,
+            speed: 420.0,
+            drag: 2.5,
+            size: 18.0,
+            gravity: (0.0, 160.0),
+            turbulence: 300.0,
+            turbulence_scale: 120.0,
+            spin: 200.0,
+            seed: 5,
+          )),
+        ),
+      ],
+    ),
+  },
+)

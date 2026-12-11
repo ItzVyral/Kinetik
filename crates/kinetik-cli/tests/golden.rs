@@ -453,3 +453,10 @@ fn glow_and_rgb_split() {
 fn beat_shake() {
     golden("shake", "tests/golden/shake.kinetik", 1.03);
 }
+
+/// Particules (`docs/engine/particules.md`) : pétales en rafale sur chaque grosse caisse
+/// (0,5 et 1 s), étincelles nées des contours d'un texte, gravité, turbulence ; à 1,15 s.
+#[test]
+fn particles() {
+    golden("particles", "tests/golden/particles.kinetik", 1.15);
+}
