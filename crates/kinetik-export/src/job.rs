@@ -7,7 +7,7 @@ use crate::{
     AudioTrack, Codec, FfmpegEncoder, VideoSettings, sequence_path, write_png, write_png16,
 };
 use kinetik_core::{Composition, Project};
-use kinetik_render::parallel::render_sequence;
+use kinetik_render::parallel::render_sequence_cached;
 use kinetik_render::{Renderer, Resolution, scaled_size};
 use std::path::{Path, PathBuf};
 
@@ -264,6 +264,10 @@ pub fn render_comp(
     }
     let count = comp.frame_count().max(0);
     let total = count.unsigned_abs();
+    // Cache disque des images (phase 20) : un réexport ne recalcule que ce qui a changé.
+    let cache = kinetik_render::cache::FrameCache::open_default();
+    let hash = kinetik_render::cache::project_hash(project, Some(&opts.project_dir));
+    let cached = cache.as_ref().map(|c| (c, hash));
     let times: Vec<f64> = (0..count).map(|n| comp.fps.frame_to_time(n)).collect();
     let threads = opts
         .threads
@@ -282,13 +286,14 @@ pub fn render_comp(
             return Err("les séquences PNG sont rendues à la taille de la composition".into());
         }
         let scale = opts.resolution.scale();
-        let done = render_sequence(
+        let done = render_sequence_cached(
             renderer,
             project,
             comp_id,
             &times,
             scale,
             threads,
+            cached,
             &mut |n, img| {
                 let n = n as u64;
                 let path = sequence_path(output, n).unwrap_or_else(|| output.into());
@@ -348,13 +353,14 @@ pub fn render_comp(
         settings.audio = audio_track(project, comp, &opts.project_dir)?;
     }
     let mut enc = FfmpegEncoder::spawn(output, settings).map_err(|e| e.to_string())?;
-    let done = render_sequence(
+    let done = render_sequence_cached(
         renderer,
         project,
         comp_id,
         &times,
         scale,
         threads,
+        cached,
         &mut |n, img| {
             enc.write_frame(&img).map_err(|e| e.to_string())?;
             Ok(progress(n as u64 + 1, total))

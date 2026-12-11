@@ -59,12 +59,42 @@ pub fn render_sequence(
     threads: usize,
     sink: &mut dyn FnMut(usize, Image) -> Result<bool, String>,
 ) -> Result<bool, String> {
+    render_sequence_cached(
+        renderer, project, comp_id, times, scale, threads, None, sink,
+    )
+}
+
+/// Comme [`render_sequence`], en lisant et en remplissant le cache disque `cache`
+/// (`(cache, empreinte du projet)`, cf. [`crate::cache`]) : une image déjà rendue avec le même
+/// projet n'est pas recalculée.
+#[allow(clippy::too_many_arguments, reason = "rendu d'une séquence")]
+pub fn render_sequence_cached(
+    renderer: &mut Renderer,
+    project: &Project,
+    comp_id: &str,
+    times: &[f64],
+    scale: f64,
+    threads: usize,
+    cache: Option<(&crate::cache::FrameCache, u64)>,
+    sink: &mut dyn FnMut(usize, Image) -> Result<bool, String>,
+) -> Result<bool, String> {
+    let frame = |r: &mut Renderer, t: f64| -> Result<Image, RenderError> {
+        let key = cache.map(|(_, h)| crate::cache::frame_key(h, comp_id, t, scale));
+        if let (Some((c, _)), Some(k)) = (cache, key.as_ref())
+            && let Some(img) = c.get(k)
+        {
+            return Ok(img);
+        }
+        let img = r.render_scaled(project, comp_id, t, scale)?;
+        if let (Some((c, _)), Some(k)) = (cache, key.as_ref()) {
+            c.put(k, &img);
+        }
+        Ok(img)
+    };
     let workers = threads.clamp(1, times.len().max(1));
     if workers == 1 {
         for (i, &t) in times.iter().enumerate() {
-            let img = renderer
-                .render_scaled(project, comp_id, t, scale)
-                .map_err(|e| e.to_string())?;
+            let img = frame(renderer, t).map_err(|e| e.to_string())?;
             if !sink(i, img)? {
                 return Ok(false);
             }
@@ -88,7 +118,7 @@ pub fn render_sequence(
                 while !stop.load(Ordering::Relaxed) {
                     let i = next.fetch_add(1, Ordering::Relaxed);
                     let Some(&t) = times.get(i) else { break };
-                    let img = r.render_scaled(project, comp_id, t, scale);
+                    let img = frame(r, t);
                     if tx.send((i, img)).is_err() {
                         break;
                     }
