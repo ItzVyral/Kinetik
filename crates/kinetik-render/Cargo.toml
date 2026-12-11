@@ -15,7 +15,9 @@ kinetik-audio.workspace = true
 kinetik-expr.workspace = true
 kinetik-core.workspace = true
 kinetik-shapes.workspace = true
+png.workspace = true
 pollster.workspace = true
+ron.workspace = true
 kinetik-text.workspace = true
 vello.workspace = true
 

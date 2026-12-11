@@ -2270,7 +2270,9 @@ dependencies = [
  "kinetik-expr",
  "kinetik-shapes",
  "kinetik-text",
+ "png",
  "pollster",
+ "ron",
  "vello",
 ]
 
