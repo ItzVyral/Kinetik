@@ -313,6 +313,7 @@ pub fn add_cutout(
     let comp = project.comps.get_mut(comp_id)?;
     let tempo = comp.tempo;
     let mut cutout = original.clone();
+    cutout.roto.clear();
     cutout.id = Some(comp.next_layer_id());
     cutout.name = format!("{} détouré", original.name);
     cutout.matte = Some(kinetik_core::TrackMatte {
@@ -323,6 +324,7 @@ pub fn add_cutout(
     matte.kind = LayerKind::Footage(id);
     matte.name = format!("Masque — {}", original.name);
     matte.effects.clear();
+    matte.roto.clear();
     matte.matte = None;
     matte.expressions.clear();
     // Temps 0 du masque = instant `media_start` du média.

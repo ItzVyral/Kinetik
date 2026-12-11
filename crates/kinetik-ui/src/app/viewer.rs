@@ -1,5 +1,5 @@
 //! Viewer de composition : image rendue par Vello (même GPU qu'egui), zoom/pan, zones de
-//! sécurité, poignées de transform, plume, outils texte et forme.
+//! sécurité, poignées de transform, plume, outils texte et forme, Roto Brush.
 
 use super::theme::ACCENT;
 use super::{State, Tool};
@@ -13,13 +13,15 @@ use kinetik_core::{
 };
 
 /// État du viewer.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct ViewerState {
     /// Zoom (1 = 100 %) ; `None` : ajusté à la fenêtre.
     pub zoom: Option<f32>,
     pub pan: Vec2,
     /// Damier sous les zones transparentes (bouton « grille de transparence » d'AE).
     pub transparency_grid: bool,
+    /// Rayon du pinceau Roto Brush (px du média).
+    pub roto_radius: f64,
     drag: Option<Drag>,
 }
 
@@ -55,6 +57,24 @@ enum Drag {
         from: DVec2,
         ellipse: bool,
     },
+    /// Coup de Roto Brush en cours (px du média, repère du calque).
+    Roto {
+        layer: usize,
+        foreground: bool,
+        points: Vec<DVec2>,
+    },
+}
+
+impl Default for ViewerState {
+    fn default() -> Self {
+        Self {
+            zoom: None,
+            pan: Vec2::ZERO,
+            transparency_grid: false,
+            roto_radius: 20.0,
+            drag: None,
+        }
+    }
 }
 
 impl ViewerState {
@@ -341,6 +361,56 @@ fn image_area(ui: &mut egui::Ui, s: &mut State, resp: &egui::Response, painter: 
         }
     }
 
+    // Roto Brush : coups de l'image affichée, coup en cours, réglages.
+    if let Some(i) = s.selected_layer()
+        && let (Some(layer), Some(m)) = (comp.layers.get(i), world.get(i))
+        && matches!(layer.kind, LayerKind::Footage(_))
+        && (s.tool == Tool::Roto || !layer.roto.is_empty())
+    {
+        let local = layer.local_time(t, tempo.as_ref());
+        let media_t = kinetik_anim::content_time(layer, local, tempo.as_ref());
+        let px = (apply(m, DVec2::X) - apply(m, DVec2::ZERO)).length() as f32 * view.zoom;
+        let draw = |pts: &[DVec2], fg: bool, radius: f64| {
+            let color = if fg {
+                Color32::from_rgba_unmultiplied(70, 220, 110, 150)
+            } else {
+                Color32::from_rgba_unmultiplied(240, 70, 80, 150)
+            };
+            let line: Vec<Pos2> = pts.iter().map(|&q| view.to_screen(apply(m, q))).collect();
+            let width = (radius as f32 * 2.0 * px).max(2.0);
+            if line.len() == 1 {
+                painter.circle_filled(line[0], width / 2.0, color);
+            } else {
+                painter.add(egui::Shape::line(line, Stroke::new(width, color)));
+            }
+        };
+        for st in layer
+            .roto
+            .iter()
+            .filter(|st| (st.t - media_t).abs() < 1.0 / 48.0)
+        {
+            let pts: Vec<DVec2> = st.points.iter().map(|&(x, y)| DVec2::new(x, y)).collect();
+            draw(&pts, st.foreground, st.radius);
+        }
+        if let Some(Drag::Roto {
+            foreground, points, ..
+        }) = &s.viewer.drag
+        {
+            draw(points, *foreground, s.viewer.roto_radius);
+        }
+        if s.tool == Tool::Roto {
+            roto_bar(ui, s, rect, layer.roto.len(), i);
+        }
+    } else if s.tool == Tool::Roto {
+        painter.text(
+            rect.left_top() + Vec2::new(10.0, 10.0),
+            egui::Align2::LEFT_TOP,
+            "Roto Brush : sélectionnez un calque vidéo",
+            egui::FontId::proportional(13.0),
+            Color32::from_gray(220),
+        );
+    }
+
     // Zoom (molette, pincement), pan (main, bouton du milieu, Espace maintenu… ici H).
     if resp.hovered() {
         let (scroll, zoom_delta, pointer) = ui.input(|i| {
@@ -392,6 +462,7 @@ fn image_area(ui: &mut egui::Ui, s: &mut State, resp: &egui::Response, painter: 
     if resp.drag_started() {
         let Some(p) = pointer else { return };
         let cp = view.to_comp(p);
+        s.roto_alt = ui.input(|i| i.modifiers.alt);
         s.viewer.drag = if middle || s.tool == Tool::Hand {
             Some(Drag::Pan)
         } else {
@@ -405,6 +476,14 @@ fn image_area(ui: &mut egui::Ui, s: &mut State, resp: &egui::Response, painter: 
         update_drag(s, &comp, &world, view, delta, p, cp, t);
     }
     if resp.drag_stopped() {
+        if let Some(Drag::Roto {
+            layer,
+            foreground,
+            points,
+        }) = s.viewer.drag.clone()
+        {
+            add_roto_stroke(s, layer, foreground, &points, t);
+        }
         if let Some(Drag::NewShape { from, ellipse }) = s.viewer.drag.take()
             && let Some(p) = pointer
         {
@@ -461,6 +540,7 @@ pub fn tools_bar(ui: &mut egui::Ui, s: &mut State) {
         (Tool::Rect, "◻", "Outil Rectangle (Q)"),
         (Tool::Ellipse, "○", "Outil Ellipse (Q)"),
         (Tool::Pen, "✒", "Outil Plume (G)"),
+        (Tool::Roto, "🎨", "Outil Roto Brush (Alt+W)"),
         (Tool::Text, "T", "Outil Texte horizontal (Ctrl+T)"),
     ] {
         let b = egui::Button::selectable(s.tool == tool, egui::RichText::new(label).size(15.0))
@@ -469,6 +549,73 @@ pub fn tools_bar(ui: &mut egui::Ui, s: &mut State) {
             s.tool = tool;
         }
     }
+}
+
+/// Enregistre un coup de Roto Brush sur l'image du média affichée au temps de comp `t`.
+fn add_roto_stroke(s: &mut State, i: usize, foreground: bool, points: &[DVec2], t: f64) {
+    let radius = s.viewer.roto_radius;
+    s.doc.edit("Coup de Roto Brush", |c| {
+        let tempo = c.tempo;
+        if let Some(l) = c.layers.get_mut(i) {
+            let local = l.local_time(t, tempo.as_ref());
+            let media_t = kinetik_anim::content_time(l, local, tempo.as_ref());
+            l.roto.push(kinetik_core::RotoStroke {
+                t: (media_t * 1e6).round() / 1e6,
+                foreground,
+                radius,
+                points: points.iter().map(|p| (p.x, p.y)).collect(),
+            });
+        }
+    });
+}
+
+/// Réglages du Roto Brush, en haut à gauche du viewer.
+fn roto_bar(ui: &mut egui::Ui, s: &mut State, rect: Rect, strokes: usize, i: usize) {
+    egui::Area::new(egui::Id::unique("roto-bar"))
+        .fixed_pos(rect.left_top() + Vec2::new(8.0, 8.0))
+        .show(ui.ctx(), |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Pinceau");
+                    ui.add(
+                        egui::Slider::new(&mut s.viewer.roto_radius, 2.0..=150.0)
+                            .suffix(" px")
+                            .logarithmic(true),
+                    );
+                    ui.label(
+                        egui::RichText::new("vert : sujet · Alt : arrière-plan")
+                            .small()
+                            .weak(),
+                    );
+                });
+                ui.horizontal(|ui| {
+                    let busy = s.segment.is_some();
+                    if ui
+                        .add_enabled(
+                            strokes > 0 && !busy,
+                            egui::Button::new("Propager et détourer"),
+                        )
+                        .on_hover_text(
+                            "Suit le sujet sur la suite du clip et ajoute une copie détourée",
+                        )
+                        .clicked()
+                    {
+                        super::segment::start_roto(s, i);
+                    }
+                    if ui
+                        .add_enabled(strokes > 0, egui::Button::new("Effacer les coups"))
+                        .clicked()
+                    {
+                        s.doc.edit("Effacer les coups de Roto Brush", |c| {
+                            if let Some(l) = c.layers.get_mut(i) {
+                                l.roto.clear();
+                            }
+                        });
+                    }
+                    ui.label(egui::RichText::new(format!("{strokes} coup(s)")).small());
+                });
+            });
+        });
 }
 
 /// Libellés de zoom du viewer (AE).
@@ -624,6 +771,20 @@ fn start_drag(
             ellipse: s.tool == Tool::Ellipse,
         }),
         Tool::Text => None,
+        Tool::Roto => {
+            let i = s.selected_layer()?;
+            let layer = comp.layers.get(i)?;
+            if !matches!(layer.kind, LayerKind::Footage(_)) {
+                return None;
+            }
+            let m = world.get(i)?;
+            Some(Drag::Roto {
+                layer: i,
+                // Alt : arrière-plan (comme AE).
+                foreground: !s.roto_alt,
+                points: vec![apply(&m.inverse(), cp)],
+            })
+        }
         Tool::Pen => {
             // Sommet sous le curseur ?
             for &i in &s.doc.selection.layers {
@@ -702,6 +863,22 @@ fn update_drag(
     match drag {
         Drag::Pan => s.viewer.pan += delta,
         Drag::NewShape { .. } => {}
+        Drag::Roto {
+            layer,
+            foreground,
+            mut points,
+        } => {
+            let Some(m) = world.get(layer) else { return };
+            let q = apply(&m.inverse(), cp);
+            if points.last().is_none_or(|l| l.distance(q) > 2.0) {
+                points.push(q);
+            }
+            s.viewer.drag = Some(Drag::Roto {
+                layer,
+                foreground,
+                points,
+            });
+        }
         Drag::Move { layer, last } => {
             let d = cp - last;
             let Some(l) = comp.layers.get(layer) else {

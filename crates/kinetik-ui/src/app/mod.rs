@@ -75,6 +75,7 @@ pub enum Tool {
     Text,
     Rect,
     Ellipse,
+    Roto,
 }
 
 /// Keyframe copiée : propriété, décalage depuis la première copiée, contenu.
@@ -131,6 +132,8 @@ pub struct State {
     pub segment: Option<segment::Job>,
     /// Fenêtre « modèle de détourage absent ».
     pub segment_prompt: bool,
+    /// Alt enfoncé au début d'un coup de Roto Brush (arrière-plan).
+    pub roto_alt: bool,
     /// Espace de travail demandé (appliqué par l'application, qui possède la disposition).
     workspace: Option<workspace::Workspace>,
     status: Option<(String, Instant)>,
@@ -233,6 +236,7 @@ impl State {
             workspace: None,
             segment: None,
             segment_prompt: false,
+            roto_alt: false,
             thumbs: thumbs::Thumbs::default(),
             library: library::LibraryState::default(),
             status: None,
@@ -1927,6 +1931,12 @@ impl State {
             Action::ToolAnchor => self.tool = Tool::Anchor,
             Action::ToolHand => self.tool = Tool::Hand,
             Action::ToolPen => self.tool = Tool::Pen,
+            Action::ToolRoto => self.tool = Tool::Roto,
+            Action::RotoPropagate => {
+                if let Some(i) = self.selected_layer() {
+                    segment::start_roto(self, i);
+                }
+            }
             Action::ToolText => self.tool = Tool::Text,
             Action::ToolShape => {
                 self.tool = if self.tool == Tool::Rect {

@@ -1,6 +1,7 @@
 //! Détourage d'un personnage (clic droit › Détourer le personnage) : `kinetik-cli segment` en
 //! sous-processus de priorité minimale (l'interface reste fluide, la machine aussi), puis copie
-//! détourée ajoutée au-dessus du clip. Le modèle se télécharge depuis l'application.
+//! détourée ajoutée au-dessus du clip. Le modèle se télécharge depuis l'application. Le Roto
+//! Brush (`kinetik-cli roto`, sans modèle) passe par le même chemin.
 
 use super::State;
 use crate::edit;
@@ -180,6 +181,95 @@ pub fn start(s: &mut State, i: usize) {
             s.set_status("Détourage lancé en arrière-plan (priorité basse)");
         }
         Err(e) => s.set_status(format!("Détourage impossible : {e}")),
+    }
+}
+
+/// Lance le Roto Brush du calque métrage `i` : ses coups de pinceau sont propagés du premier
+/// coup à la fin du calque (`kinetik-cli roto`, sans modèle), puis une copie détourée est
+/// ajoutée comme pour le détourage IA.
+pub fn start_roto(s: &mut State, i: usize) {
+    if s.segment.is_some() {
+        s.set_status("Un détourage est déjà en cours");
+        return;
+    }
+    let Some(comp) = s.doc.comp() else { return };
+    let Some(layer) = comp.layers.get(i) else {
+        return;
+    };
+    let LayerKind::Footage(asset) = &layer.kind else {
+        s.set_status("Le Roto Brush s'applique à un calque vidéo");
+        return;
+    };
+    let Some(first) = layer.roto.iter().map(|r| r.t).min_by(f64::total_cmp) else {
+        s.set_status("Roto Brush : peignez d'abord le sujet (outil Alt+W)");
+        return;
+    };
+    let Some(media) = s.media_path(asset) else {
+        return;
+    };
+    let fps = kinetik_vision::video::probe(&media).map_or(24.0, |v| v.fps);
+    let (a, b) = edit::footage_range(layer, comp.tempo.as_ref(), comp.duration, fps);
+    let a = first.max(a);
+    if b <= a {
+        s.set_status("Roto Brush : le premier coup est après la fin du calque");
+        return;
+    }
+    let stem = media
+        .file_stem()
+        .map_or_else(|| "clip".into(), |s| s.to_string_lossy().into_owned());
+    let dir = mask_dir(s);
+    let tag = format!("{stem}-roto-{:.0}-{:.0}", a * 1000.0, b * 1000.0);
+    let out = dir.join(format!("{tag}.mkv"));
+    let strokes = dir.join(format!("{tag}.ron"));
+    let text = match ron::ser::to_string(&layer.roto) {
+        Ok(t) => t,
+        Err(e) => {
+            s.set_status(format!("Roto Brush : {e}"));
+            return;
+        }
+    };
+    if let Err(e) = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&strokes, text)) {
+        s.set_status(format!("{} : {e}", dir.display()));
+        return;
+    }
+    let progress = Arc::new(Mutex::new((
+        0,
+        ((b - a) * fps).round() as u64,
+        String::new(),
+    )));
+    let spawned = low_priority(&cli())
+        .arg("roto")
+        .arg(&media)
+        .arg("--strokes")
+        .arg(&strokes)
+        .arg("-o")
+        .arg(&out)
+        .args([
+            "--start",
+            &format!("{a:.6}"),
+            "--duration",
+            &format!("{:.6}", b - a),
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn();
+    match spawned {
+        Ok(mut child) => {
+            watch(&mut child, &progress);
+            let Some(id) = layer.id else { return };
+            s.segment = Some(Job {
+                child,
+                progress,
+                comp: s.doc.comp_id.clone(),
+                layer: id,
+                out,
+                media_start: a,
+                download: false,
+            });
+            s.set_status("Roto Brush : propagation en arrière-plan (priorité basse)");
+        }
+        Err(e) => s.set_status(format!("Roto Brush impossible : {e}")),
     }
 }
 
