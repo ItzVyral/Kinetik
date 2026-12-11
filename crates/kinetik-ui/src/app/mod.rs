@@ -136,6 +136,8 @@ pub struct State {
     pub library: library::LibraryState,
     /// Mode montage.
     pub cutting: cutting::CutState,
+    /// Fenêtre « Edit anime » ouverte, avec le style choisi.
+    pub anime_edit: Option<crate::anime_edit::Style>,
     /// Détourage (ou téléchargement du modèle) en cours.
     pub segment: Option<segment::Job>,
     /// Fenêtre « modèle de détourage absent ».
@@ -252,6 +254,7 @@ impl State {
             thumbs: thumbs::Thumbs::default(),
             library: library::LibraryState::default(),
             cutting: cutting::CutState::default(),
+            anime_edit: None,
             status: None,
             queue: export::RenderQueue::default(),
             autosave: Autosave::new(Autosave::default_dir()),
@@ -884,6 +887,7 @@ impl eframe::App for KinetikApp {
         assistant::window(&ctx, s);
         learn::words_window(&ctx, s);
         segment::window(&ctx, s);
+        library::anime_window(&ctx, s);
         context::rename_window(&ctx, s);
         export::window(&ctx, s);
         palette_window(&ctx, s);
@@ -928,6 +932,7 @@ fn menus(ui: &mut egui::Ui, s: &mut State, dock: &mut DockState<Tab>) {
             menu_item(ui, s, Action::ImportAudio);
             menu_item(ui, s, Action::ImportSvg);
             menu_item(ui, s, Action::Assistant);
+            menu_item(ui, s, Action::AnimeEdit);
             menu_item(ui, s, Action::Export);
             menu_item(ui, s, Action::RenderQueue);
         });
@@ -1817,6 +1822,7 @@ impl State {
             Action::RenderQueue => self.queue.open = true,
             Action::CompSettings => self.comp_settings = true,
             Action::Assistant => self.assistant = Some(assistant::Form::default()),
+            Action::AnimeEdit => self.anime_edit = Some(crate::anime_edit::Style::Energetic),
             Action::Undo => {
                 if self.doc.undo() {
                     self.load_music();

@@ -164,6 +164,13 @@ pub fn panel(ui: &mut egui::Ui, s: &mut State) {
             .comp()
             .is_some_and(|c| c.audio.is_some() && c.tempo.is_some());
         if ui
+            .add_enabled(videos > 0, egui::Button::new("Edit anime…"))
+            .on_hover_text("Musique et clips déposés : un edit complet dans le style choisi")
+            .clicked()
+        {
+            s.anime_edit = Some(crate::anime_edit::Style::Energetic);
+        }
+        if ui
             .add_enabled(videos > 0 && music, egui::Button::new("Montage auto"))
             .on_hover_text(
                 "Monte les clips de la bibliothèque sur la musique : coupes sur les temps, plus \
@@ -370,5 +377,91 @@ fn card(
     }
     if resp.dragged() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+    }
+}
+
+/// Fenêtre « Edit anime » : style, état de la musique et des frappes, création.
+pub fn anime_window(ctx: &egui::Context, s: &mut State) {
+    let Some(mut style) = s.anime_edit else {
+        return;
+    };
+    let mut open = true;
+    let mut go = false;
+    let mut detect = false;
+    let clips: Vec<String> = clips(s)
+        .into_iter()
+        .filter(|c| c.2.is_some())
+        .map(|c| c.0)
+        .collect();
+    let comp = s.doc.comp();
+    let music = comp.is_some_and(|c| c.audio.is_some() && c.tempo.is_some());
+    let hits = comp.is_some_and(|c| !c.hits.is_empty());
+    egui::Window::new("Edit anime")
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .default_width(460.0)
+        .show(ctx, |ui| {
+            ui.label("Déposez la musique et vos clips, choisissez un style : Kinetik monte tout.");
+            ui.add_space(4.0);
+            for st in crate::anime_edit::Style::ALL {
+                ui.radio_value(&mut style, st, RichText::new(st.label()).strong());
+                ui.label(RichText::new(st.description()).small().color(Color32::GRAY));
+                ui.add_space(2.0);
+            }
+            ui.separator();
+            let line = |ui: &mut egui::Ui, ok: bool, text: &str| {
+                ui.label(if ok {
+                    RichText::new(format!("✔ {text}")).color(Color32::from_rgb(120, 210, 140))
+                } else {
+                    RichText::new(format!("✖ {text}")).color(Color32::from_rgb(255, 140, 110))
+                });
+            };
+            line(
+                ui,
+                !clips.is_empty(),
+                &format!("{} clip(s) vidéo dans la bibliothèque", clips.len()),
+            );
+            line(ui, music, "musique attachée à la comp, tempo détecté");
+            ui.horizontal(|ui| {
+                line(
+                    ui,
+                    hits,
+                    "frappes détectées (coupes et effets sur la grosse caisse)",
+                );
+                if !hits && music && s.hits_job.is_none() && ui.small_button("Détecter").clicked()
+                {
+                    detect = true;
+                }
+                if s.hits_job.is_some() {
+                    ui.spinner();
+                }
+            });
+            ui.add_space(4.0);
+            go = ui
+                .add_enabled(
+                    music && !clips.is_empty(),
+                    egui::Button::new("Créer l'edit"),
+                )
+                .clicked();
+        });
+    s.anime_edit = open.then_some(style);
+    if detect {
+        s.request(super::Action::DetectHits);
+    }
+    if go {
+        let comp_id = s.doc.comp_id.clone();
+        let mut made = None;
+        s.doc.edit_project("Edit anime", |p| {
+            made = crate::anime_edit::build(p, &comp_id, &clips, style);
+        });
+        if let Some(id) = made {
+            s.open_comp(&id);
+            s.anime_edit = None;
+            s.set_status(format!(
+                "Edit « {} » prêt : lecture (Espace) pour le voir, tout reste modifiable",
+                style.label()
+            ));
+        }
     }
 }
