@@ -160,6 +160,57 @@ pub enum Effect {
         #[serde(default, skip_serializing_if = "is_default")]
         counterclockwise: bool,
     },
+    /// Niveaux (Levels d'AE, `09-couleur.md` §2), en niveaux 0–255.
+    Levels {
+        #[serde(default = "f0", skip_serializing_if = "is_f0")]
+        input_black: Property<f64>,
+        #[serde(default = "f255", skip_serializing_if = "is_f255")]
+        input_white: Property<f64>,
+        #[serde(default = "f1", skip_serializing_if = "is_f1")]
+        gamma: Property<f64>,
+        #[serde(default = "f0", skip_serializing_if = "is_f0")]
+        output_black: Property<f64>,
+        #[serde(default = "f255", skip_serializing_if = "is_f255")]
+        output_white: Property<f64>,
+    },
+    /// Courbes (Curves d'AE, `09-couleur.md` §3) : points (entrée, sortie) 0–1 de la courbe RVB
+    /// et de chaque canal ; sans point, identité.
+    Curves {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        rgb: Vec<(f64, f64)>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        red: Vec<(f64, f64)>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        green: Vec<(f64, f64)>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        blue: Vec<(f64, f64)>,
+    },
+    /// Exposition (Exposure d'AE, `09-couleur.md` §4) : diaphragmes, décalage et gamma, en
+    /// lumière linéaire.
+    Exposure {
+        #[serde(default = "f0", skip_serializing_if = "is_f0")]
+        exposure: Property<f64>,
+        #[serde(default = "f0", skip_serializing_if = "is_f0")]
+        offset: Property<f64>,
+        #[serde(default = "f1", skip_serializing_if = "is_f1")]
+        gamma: Property<f64>,
+    },
+    /// Teinte et saturation (Hue/Saturation d'AE, canal maître, `09-couleur.md` §6).
+    HueSaturation {
+        #[serde(default = "f0", skip_serializing_if = "is_f0")]
+        hue: Property<f64>,
+        #[serde(default = "f0", skip_serializing_if = "is_f0")]
+        saturation: Property<f64>,
+        #[serde(default = "f0", skip_serializing_if = "is_f0")]
+        lightness: Property<f64>,
+    },
+    /// Luminosité et contraste (Brightness & Contrast d'AE, `09-couleur.md` §5).
+    BrightnessContrast {
+        #[serde(default = "f0", skip_serializing_if = "is_f0")]
+        brightness: Property<f64>,
+        #[serde(default = "f0", skip_serializing_if = "is_f0")]
+        contrast: Property<f64>,
+    },
     /// Contrôle Slider (expressions : `effect("nom")("Slider")`), sans rendu.
     SliderControl { name: String, value: Property<f64> },
     /// Contrôle Point (`effect("nom")("Point")`), sans rendu.
@@ -198,6 +249,7 @@ constant!(f1, is_f1, 1.0);
 constant!(f5, is_f5, 5.0);
 constant!(f10, is_f10, 10.0);
 constant!(f50, is_f50, 50.0);
+constant!(f255, is_f255, 255.0);
 constant!(f60, is_f60, 60.0);
 constant!(f90, is_f90, 90.0);
 constant!(f100, is_f100, 100.0);
