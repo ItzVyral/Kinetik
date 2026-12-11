@@ -11,6 +11,7 @@ pub mod format;
 pub mod gradient;
 pub mod layer;
 pub mod mask;
+mod particles;
 pub mod path;
 pub mod path_svg;
 pub mod project;
@@ -33,6 +34,7 @@ pub use layer::{
     SolidLayer, Switches, TrackMatte,
 };
 pub use mask::{Mask, MaskMode};
+pub use particles::{Bursts, Emitter, ParticleLayer, ParticleShape};
 pub use path::{Path, Vertex};
 pub use path_svg::ParsePathError;
 pub use project::{Asset, Project};

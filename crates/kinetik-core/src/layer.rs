@@ -179,6 +179,8 @@ pub enum LayerKind {
     /// Caméra (`05-3d-camera.md` §2) : son transform la place et l'oriente ; elle regarde vers
     /// +Z de son repère. La caméra active d'une comp est la plus haute caméra visible.
     Camera(CameraLayer),
+    /// Système de particules (`docs/engine/particules.md`).
+    Particles(Box<crate::ParticleLayer>),
 }
 
 /// Réglages d'une caméra.
