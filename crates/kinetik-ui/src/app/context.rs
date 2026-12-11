@@ -99,6 +99,7 @@ pub fn layer_menu(ui: &mut egui::Ui, s: &mut State, i: usize) {
     ] {
         menu_item(ui, s, a);
     }
+    transition_menu(ui, s, &comp, i);
     ui.separator();
 
     let texts: Vec<usize> = s
@@ -487,4 +488,39 @@ pub fn rename_window(ctx: &egui::Context, s: &mut State) {
     } else if !cancel {
         s.rename = Some((i, name));
     }
+}
+
+/// Sous-menu des transitions calées sur le temps, posées sur la coupe du calque `i` (sa fin,
+/// sinon son début).
+fn transition_menu(ui: &mut egui::Ui, s: &mut State, comp: &kinetik_core::Composition, i: usize) {
+    use crate::transitions::{self, Transition};
+    let cut = transitions::find_cut(comp, i);
+    ui.add_enabled_ui(cut.is_some(), |ui| {
+        ui.menu_button("Transition sur la coupe", |ui| {
+            let Some(cut) = cut else { return };
+            for tr in Transition::ALL {
+                ui.menu_button(tr.label(), |ui| {
+                    for (label, beats) in [("½ temps", 0.5), ("1 temps", 1.0)] {
+                        if ui.button(label).clicked() {
+                            let mut sel = None;
+                            s.doc.edit(&format!("Transition {}", tr.label()), |c| {
+                                sel = transitions::apply(c, tr, cut, beats);
+                            });
+                            if let Some(k) = sel {
+                                s.doc.selection.only_layer(k);
+                            }
+                            s.set_status(format!(
+                                "Transition {} sur la coupe de {:.2} s",
+                                tr.label(),
+                                cut.2
+                            ));
+                            ui.close();
+                        }
+                    }
+                });
+            }
+        })
+        .response
+        .on_disabled_hover_text("Aucun calque ne commence là où celui-ci finit");
+    });
 }
