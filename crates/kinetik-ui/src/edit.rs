@@ -439,10 +439,12 @@ pub fn adjustment_layer() -> Layer {
 }
 
 /// Effets proposés dans le menu Effet : (nom affiché, effet par défaut en RON).
-pub const EFFECTS: [(&str, &str); 17] = [
+pub const EFFECTS: [(&str, &str); 19] = [
     ("Flou gaussien", "GaussianBlur(blurriness: 10.0)"),
     ("Flou directionnel", "DirectionalBlur(length: 20.0)"),
     ("Lueur", "Glow()"),
+    ("Deep Glow", "DeepGlow()"),
+    ("Aberration chromatique", "ChromaticAberration()"),
     ("Ombre portée", "DropShadow(distance: 12.0, softness: 10.0)"),
     ("Remplir", "Fill(color: \"#FF7300\")"),
     ("Teinte", "Tint()"),

@@ -154,6 +154,7 @@ pub enum EffectField {
     Lightness,
     Brightness,
     Contrast,
+    Tint,
 }
 
 impl EffectField {
@@ -203,6 +204,7 @@ impl EffectField {
             F::Lightness => "Luminosité",
             F::Brightness => "Luminosité",
             F::Contrast => "Contraste",
+            F::Tint => "Teinte (%)",
         }
     }
 }
@@ -222,6 +224,8 @@ pub fn effect_label(e: &Effect) -> String {
         Effect::Echo { .. } => "Écho".into(),
         Effect::LinearWipe { .. } => "Balayage linéaire".into(),
         Effect::RadialWipe { .. } => "Balayage radial".into(),
+        Effect::DeepGlow { .. } => "Deep Glow".into(),
+        Effect::ChromaticAberration { .. } => "Aberration chromatique".into(),
         Effect::Levels { .. } => "Niveaux".into(),
         Effect::Curves { .. } => "Courbes".into(),
         Effect::Exposure { .. } => "Exposition".into(),
@@ -261,6 +265,8 @@ pub fn effect_fields(e: &Effect) -> &'static [EffectField] {
             F::OutputWhite,
         ],
         Effect::Exposure { .. } => &[F::Exposure, F::Offset, F::Gamma],
+        Effect::DeepGlow { .. } => &[F::Radius, F::Exposure, F::Threshold, F::Color, F::Tint],
+        Effect::ChromaticAberration { .. } => &[F::Amount, F::Angle],
         Effect::HueSaturation { .. } => &[F::Hue, F::Saturation, F::Lightness],
         Effect::BrightnessContrast { .. } => &[F::Brightness, F::Contrast],
         Effect::SliderControl { .. } | Effect::PointControl { .. } => &[F::Value],
@@ -319,6 +325,13 @@ macro_rules! effect_field_impl {
             (Effect::RadialWipe { center, .. }, F::Center) => center $($r)*,
             (Effect::SliderControl { value, .. }, F::Value) => value $($r)*,
             (Effect::PointControl { value, .. }, F::Value) => value $($r)*,
+            (Effect::DeepGlow { radius, .. }, F::Radius) => radius $($r)*,
+            (Effect::DeepGlow { exposure, .. }, F::Exposure) => exposure $($r)*,
+            (Effect::DeepGlow { threshold, .. }, F::Threshold) => threshold $($r)*,
+            (Effect::DeepGlow { color, .. }, F::Color) => color $($r)*,
+            (Effect::DeepGlow { tint, .. }, F::Tint) => tint $($r)*,
+            (Effect::ChromaticAberration { amount, .. }, F::Amount) => amount $($r)*,
+            (Effect::ChromaticAberration { angle, .. }, F::Angle) => angle $($r)*,
             (Effect::Levels { input_black, .. }, F::InputBlack) => input_black $($r)*,
             (Effect::Levels { input_white, .. }, F::InputWhite) => input_white $($r)*,
             (Effect::Levels { gamma, .. } | Effect::Exposure { gamma, .. }, F::Gamma) => {
