@@ -73,3 +73,23 @@ Limite connue : un dessin **redessiné** d'une image à l'autre (mèche qui chan
 pas seulement de place) n'a pas de flux cohérent ; ses bords se déchirent un peu à mi-chemin.
 Les panoramiques, déplacements et rotations de dessins restent nets. Un modèle appris (type
 RIFE, téléchargement à part) ferait mieux sur ce cas.
+
+## 6. Deep Glow
+Le Glow d'AE ajoute **une** version floutée des zones claires : le halo s'arrête net. Une
+lueur réelle (diffusion dans l'objectif et l'œil) décroît lentement, avec un cœur intense et
+une longue traîne. Le plugin Deep Glow (Plugin Everything), devenu la norme des edits, la
+reproduit en additionnant des flous de rayons croissants. Kinetik fait de même :
+
+- zones plus claires que `threshold` (%, transition douce de 5 %) ;
+- six flous gaussiens de rayons `radius`/32, /16, /8, /4, /2, `radius` (σ = rayon / 2) ;
+- le flou k (0 = le plus serré) est ajouté (mode Add) avec le poids `½ × 2^exposure × √2^k` :
+  le cœur cumule tous les flous (il sature, comme une source surexposée), la traîne seulement
+  les plus larges. Le plugin additionne en lumière linéaire, où une lumière faible reste
+  visible ; Kinetik additionne des valeurs sRGB, d'où le poids croissant des grands rayons ;
+- teinte : la lumière va du noir à `color` (Tint), mélangée à `tint` %.
+
+## 7. Aberration chromatique
+Décalage des canaux, comme un objectif qui ne focalise pas toutes les longueurs d'onde au même
+endroit : rouge en `x + d`, bleu en `x − d`, vert inchangé (alpha : maximum des trois).
+- Directionnel : `d = amount · (cos angle, sin angle)` (0° = horizontal).
+- Radial : `d = amount · (x − centre) / demi-diagonale`, nul au centre, `amount` aux coins.

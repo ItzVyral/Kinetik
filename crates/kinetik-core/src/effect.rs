@@ -160,6 +160,32 @@ pub enum Effect {
         #[serde(default, skip_serializing_if = "is_default")]
         counterclockwise: bool,
     },
+    /// Deep Glow (lueur physique, `06-motion-blur-rendu.md` §6) : les zones plus claires que
+    /// `threshold` (%) diffusent sur plusieurs rayons doublés jusqu'à `radius` px, additionnés ;
+    /// `exposure` en diaphragmes, teinte `color` mélangée à `tint` (%).
+    DeepGlow {
+        #[serde(default = "f60", skip_serializing_if = "is_f60")]
+        radius: Property<f64>,
+        #[serde(default = "f0", skip_serializing_if = "is_f0")]
+        exposure: Property<f64>,
+        #[serde(default = "f50", skip_serializing_if = "is_f50")]
+        threshold: Property<f64>,
+        #[serde(default = "white", skip_serializing_if = "is_white")]
+        color: Property<Color>,
+        #[serde(default = "f0", skip_serializing_if = "is_f0")]
+        tint: Property<f64>,
+    },
+    /// Aberration chromatique (`06-motion-blur-rendu.md` §7) : rouge et bleu décalés en sens
+    /// opposés de `amount` px dans la direction `angle` (degrés, 0 = horizontal) ; `radial` :
+    /// décalage depuis le centre, `amount` aux coins, comme un objectif.
+    ChromaticAberration {
+        #[serde(default = "f5", skip_serializing_if = "is_f5")]
+        amount: Property<f64>,
+        #[serde(default = "f0", skip_serializing_if = "is_f0")]
+        angle: Property<f64>,
+        #[serde(default, skip_serializing_if = "is_default")]
+        radial: bool,
+    },
     /// Niveaux (Levels d'AE, `09-couleur.md` §2), en niveaux 0–255.
     Levels {
         #[serde(default = "f0", skip_serializing_if = "is_f0")]
