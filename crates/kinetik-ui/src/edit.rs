@@ -6,9 +6,9 @@
 use crate::props::{Animated, PropId};
 use glam::DVec2;
 use kinetik_core::{
-    Color, Composition, Ease, EasingFn, Keyframe, Layer, LayerKind, LineCap, LineJoin, Path, Project,
-    Property, ShapeGroup, ShapeItem, ShapeLayer, SolidLayer, Tempo, TextAlign, TextAnimator,
-    TextLayer, TextPreset, Transform,
+    Color, Composition, Ease, EasingFn, Keyframe, Layer, LayerKind, LineCap, LineJoin, Path,
+    Project, Property, ShapeGroup, ShapeItem, ShapeLayer, SolidLayer, Tempo, TextAlign,
+    TextAnimator, TextLayer, TextPreset, Transform,
 };
 
 fn round6(x: f64) -> f64 {
@@ -220,10 +220,16 @@ pub fn toggle_time_remap(layer: &mut Layer, tempo: Option<&Tempo>, comp_duration
 /// temps (presque à l'arrêt dessus), repart en accéléré sur la frappe, puis retrouve sa vitesse
 /// une mesure… un temps plus tard, au même point du média qu'à vitesse normale. Les keyframes
 /// sont posées en temps musicaux : la rampe reste sur le temps si le BPM change. Active le
-/// remappage si besoin.
+/// remappage si besoin, et le mouvement des pixels d'un métrage pour un ralenti fluide.
 pub fn velocity_ramp(layer: &mut Layer, beat: f64, tempo: &Tempo, comp_duration: f64) -> bool {
     if layer.time_remap.is_none() && !toggle_time_remap(layer, Some(tempo), comp_duration) {
         return false;
+    }
+    // Le ralenti d'un métrage est interpolé (06 §5) : pas de saccades.
+    if matches!(layer.kind, LayerKind::Footage(_))
+        && layer.switches.frame_blend == kinetik_core::FrameBlend::Off
+    {
+        layer.switches.frame_blend = kinetik_core::FrameBlend::PixelMotion;
     }
     let p = tempo.beat_duration();
     let local = |t: f64, l: &Layer| l.local_time(t, Some(tempo));
@@ -897,8 +903,15 @@ mod tests {
             size: (1920, 1080),
             duration: Some(8.0),
         };
-        import_footage(&mut p, "main", std::path::Path::new("/c/a.mp4"), None, media, 0.0)
-            .unwrap();
+        import_footage(
+            &mut p,
+            "main",
+            std::path::Path::new("/c/a.mp4"),
+            None,
+            media,
+            0.0,
+        )
+        .unwrap();
         let c = p.comps.get_mut("main").unwrap();
         let tempo = c.tempo.unwrap();
         let l = &mut c.layers[0];
@@ -907,6 +920,10 @@ mod tests {
         assert!((kinetik_anim::content_time(l, 3.0, Some(&tempo)) - 3.0).abs() < 1e-9);
         // Rampe sur le temps de 2 s (temps 4).
         assert!(velocity_ramp(l, 2.0, &tempo, 10.0));
+        assert_eq!(
+            l.switches.frame_blend,
+            kinetik_core::FrameBlend::PixelMotion
+        );
         let ct = |l: &Layer, t: f64| kinetik_anim::content_time(l, t, Some(&tempo));
         assert!((ct(l, 1.5) - 1.5).abs() < 1e-9);
         assert!((ct(l, 2.0) - 1.675).abs() < 1e-9, "{}", ct(l, 2.0));

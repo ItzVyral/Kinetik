@@ -306,6 +306,30 @@ impl State {
         }
     }
 
+    /// Fusion d'images `mode` sur les calques sélectionnés (retirée si tous l'avaient déjà).
+    pub fn toggle_frame_blend(&mut self, mode: kinetik_core::FrameBlend) {
+        let sel: Vec<usize> = self.doc.selection.layers.iter().copied().collect();
+        let Some(comp) = self.doc.comp() else { return };
+        let all = sel
+            .iter()
+            .filter_map(|&i| comp.layers.get(i))
+            .all(|l| l.switches.frame_blend == mode);
+        let new = if all {
+            kinetik_core::FrameBlend::Off
+        } else {
+            mode
+        };
+        self.doc.edit("Fusion d'images", |c| {
+            for &i in &sel {
+                if let Some(l) = c.layers.get_mut(i)
+                    && matches!(l.kind, kinetik_core::LayerKind::Footage(_))
+                {
+                    l.switches.frame_blend = new;
+                }
+            }
+        });
+    }
+
     /// Supprime l'animation (keyframes) d'une propriété : valeur au temps courant gardée.
     pub fn remove_animation(&mut self, i: usize, id: &props::PropId) {
         let t = self.time;

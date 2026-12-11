@@ -984,7 +984,12 @@ fn menus(ui: &mut egui::Ui, s: &mut State, dock: &mut DockState<Tab>) {
                 }
             });
             ui.menu_button("Temps", |ui| {
-                for a in [Action::TimeRemap, Action::VelocityRamp] {
+                for a in [
+                    Action::TimeRemap,
+                    Action::VelocityRamp,
+                    Action::FrameMix,
+                    Action::PixelMotion,
+                ] {
                     menu_item(ui, s, a);
                 }
             });
@@ -1989,6 +1994,8 @@ impl State {
             Action::Toggle3D => self.toggle_switch("Calque 3D", |s| &mut s.three_d),
             Action::TimeRemap => self.toggle_time_remap(),
             Action::VelocityRamp => self.velocity_ramp(),
+            Action::FrameMix => self.toggle_frame_blend(kinetik_core::FrameBlend::Mix),
+            Action::PixelMotion => self.toggle_frame_blend(kinetik_core::FrameBlend::PixelMotion),
             Action::HoldKeys => self.toggle_hold(),
             Action::LinearKeys => self.linear_keys(),
             Action::SequenceBeats => self.sequence_on_beats(1.0),
