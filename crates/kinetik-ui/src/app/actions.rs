@@ -109,6 +109,7 @@ pub enum Action {
     WorkspaceAnimation,
     WorkspaceLearn,
     WorkspaceMinimal,
+    WorkspaceCutting,
 }
 
 const NONE: Modifiers = Modifiers::NONE;
@@ -227,6 +228,7 @@ impl Action {
         Action::WorkspaceAnimation,
         Action::WorkspaceLearn,
         Action::WorkspaceMinimal,
+        Action::WorkspaceCutting,
     ];
 
     pub fn label(self) -> &'static str {
@@ -335,6 +337,7 @@ impl Action {
             Action::WorkspaceAnimation => "Espace de travail : Animation",
             Action::WorkspaceLearn => "Espace de travail : Apprendre",
             Action::WorkspaceMinimal => "Espace de travail : Minimal",
+            Action::WorkspaceCutting => "Espace de travail : Montage",
         }
     }
 
@@ -440,7 +443,8 @@ impl Action {
             | Action::ResThird
             | Action::TransparencyGrid
             | Action::ClearWorkArea
-            | Action::WorkspaceMinimal => None,
+            | Action::WorkspaceMinimal
+            | Action::WorkspaceCutting => None,
             Action::WorkspaceDefault => ks(SHIFT, Key::F10),
             Action::WorkspaceAnimation => ks(SHIFT, Key::F11),
             Action::WorkspaceLearn => ks(SHIFT, Key::F12),

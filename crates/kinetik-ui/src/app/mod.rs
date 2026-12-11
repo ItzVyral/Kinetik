@@ -5,6 +5,7 @@ mod actions;
 mod assistant;
 mod audio;
 mod context;
+mod cutting;
 pub mod export;
 mod frames;
 mod graph;
@@ -46,6 +47,7 @@ pub enum Tab {
     Info,
     Learn,
     Library,
+    Cutting,
 }
 
 impl Tab {
@@ -61,6 +63,7 @@ impl Tab {
             Tab::Info => "Info",
             Tab::Learn => "Apprendre",
             Tab::Library => "Bibliothèque",
+            Tab::Cutting => "Montage",
         }
     }
 }
@@ -131,6 +134,8 @@ pub struct State {
     pub thumbs: thumbs::Thumbs,
     /// Bibliothèque de clips.
     pub library: library::LibraryState,
+    /// Mode montage.
+    pub cutting: cutting::CutState,
     /// Détourage (ou téléchargement du modèle) en cours.
     pub segment: Option<segment::Job>,
     /// Fenêtre « modèle de détourage absent ».
@@ -246,6 +251,7 @@ impl State {
             hits_job: None,
             thumbs: thumbs::Thumbs::default(),
             library: library::LibraryState::default(),
+            cutting: cutting::CutState::default(),
             status: None,
             queue: export::RenderQueue::default(),
             autosave: Autosave::new(Autosave::default_dir()),
@@ -705,7 +711,7 @@ fn layout_path() -> Option<PathBuf> {
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
     // Nom changé avec les espaces de travail façon AE : l'ancienne disposition est ignorée.
-    Some(base.join("kinetik").join("disposition-2.ron"))
+    Some(base.join("kinetik").join("disposition-3.ron"))
 }
 
 /// Disposition par défaut (espace de travail « Par défaut » d'AE).
@@ -789,16 +795,17 @@ impl TabViewer for Panels<'_> {
             Tab::Info => workspace::info(ui, self.state),
             Tab::Learn => learn::panel(ui, self.state),
             Tab::Library => library::panel(ui, self.state),
+            Tab::Cutting => cutting::panel(ui, self.state),
         }
     }
 
     fn is_closeable(&self, tab: &Tab) -> bool {
-        !matches!(tab, Tab::Viewer | Tab::Timeline)
+        !matches!(tab, Tab::Viewer | Tab::Timeline | Tab::Cutting)
     }
 
     fn scroll_bars(&self, tab: &Tab) -> [bool; 2] {
         match tab {
-            Tab::Viewer | Tab::Timeline => [false, false],
+            Tab::Viewer | Tab::Timeline | Tab::Cutting => [false, false],
             _ => [false, true],
         }
     }
@@ -1080,6 +1087,7 @@ fn menus(ui: &mut egui::Ui, s: &mut State, dock: &mut DockState<Tab>) {
                     Action::WorkspaceAnimation,
                     Action::WorkspaceLearn,
                     Action::WorkspaceMinimal,
+                    Action::WorkspaceCutting,
                 ] {
                     menu_item(ui, s, a);
                 }
@@ -1097,6 +1105,7 @@ fn menus(ui: &mut egui::Ui, s: &mut State, dock: &mut DockState<Tab>) {
                 Tab::Info,
                 Tab::Learn,
                 Tab::Library,
+                Tab::Cutting,
             ] {
                 if dock.find_tab(&tab).is_none()
                     && ui.button(format!("Afficher {}", tab.title())).clicked()
@@ -2077,6 +2086,7 @@ impl State {
             Action::WorkspaceAnimation => self.workspace = Some(workspace::Workspace::Animation),
             Action::WorkspaceLearn => self.workspace = Some(workspace::Workspace::Learn),
             Action::WorkspaceMinimal => self.workspace = Some(workspace::Workspace::Minimal),
+            Action::WorkspaceCutting => self.workspace = Some(workspace::Workspace::Cutting),
         }
         ctx.request_repaint();
     }

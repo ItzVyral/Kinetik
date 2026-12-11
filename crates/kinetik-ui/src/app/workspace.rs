@@ -1,4 +1,4 @@
-//! Espaces de travail d'AE (Par défaut, Animation, Apprendre, Minimal) et panneaux Aperçu et
+//! Espaces de travail d'AE (Par défaut, Animation, Apprendre, Minimal, plus Montage) et panneaux Aperçu et
 //! Info (`08-interface-et-raccourcis.md` §1).
 
 use super::{State, Tab};
@@ -12,12 +12,14 @@ pub enum Workspace {
     Animation,
     Learn,
     Minimal,
+    Cutting,
 }
 
 impl Workspace {
-    pub const ALL: [Workspace; 4] = [
+    pub const ALL: [Workspace; 5] = [
         Workspace::Default,
         Workspace::Animation,
+        Workspace::Cutting,
         Workspace::Learn,
         Workspace::Minimal,
     ];
@@ -28,6 +30,7 @@ impl Workspace {
             Workspace::Animation => "Animation",
             Workspace::Learn => "Apprendre",
             Workspace::Minimal => "Minimal",
+            Workspace::Cutting => "Montage",
         }
     }
 
@@ -37,6 +40,9 @@ impl Workspace {
             Workspace::Animation => "Grande timeline et propriétés, pour régler les keyframes",
             Workspace::Learn => "Guide pas à pas pour débuter, presets en grand",
             Workspace::Minimal => "Composition et timeline seulement",
+            Workspace::Cutting => {
+                "Bibliothèque de clips et montage multipiste (ripple, roll, slip…)"
+            }
         }
     }
 
@@ -46,7 +52,8 @@ impl Workspace {
         let surface = dock.main_surface_mut();
         match self {
             Workspace::Default => {
-                let [top, _] = surface.split_below(NodeIndex::root(), 0.60, vec![Tab::Timeline]);
+                let [top, _] =
+                    surface.split_below(NodeIndex::root(), 0.60, vec![Tab::Timeline, Tab::Cutting]);
                 let [viewer, left] = surface.split_left(top, 0.19, vec![Tab::Project, Tab::Info]);
                 surface.split_below(left, 0.42, vec![Tab::Library]);
                 let [_, right] = surface.split_right(viewer, 0.74, vec![Tab::Preview]);
@@ -57,18 +64,26 @@ impl Workspace {
                 );
             }
             Workspace::Animation => {
-                let [top, _] = surface.split_below(NodeIndex::root(), 0.45, vec![Tab::Timeline]);
+                let [top, _] =
+                    surface.split_below(NodeIndex::root(), 0.45, vec![Tab::Timeline, Tab::Cutting]);
                 let [_, right] =
                     surface.split_right(top, 0.62, vec![Tab::Properties, Tab::History]);
                 surface.split_below(right, 0.7, vec![Tab::Preview]);
             }
             Workspace::Learn => {
-                let [top, _] = surface.split_below(NodeIndex::root(), 0.62, vec![Tab::Timeline]);
+                let [top, _] =
+                    surface.split_below(NodeIndex::root(), 0.62, vec![Tab::Timeline, Tab::Cutting]);
                 let [viewer, _] = surface.split_left(top, 0.24, vec![Tab::Learn]);
                 surface.split_right(viewer, 0.70, vec![Tab::Presets, Tab::Properties]);
             }
             Workspace::Minimal => {
-                surface.split_below(NodeIndex::root(), 0.62, vec![Tab::Timeline]);
+                surface.split_below(NodeIndex::root(), 0.62, vec![Tab::Timeline, Tab::Cutting]);
+            }
+            Workspace::Cutting => {
+                let [top, _] =
+                    surface.split_below(NodeIndex::root(), 0.55, vec![Tab::Cutting, Tab::Timeline]);
+                let [viewer, _] = surface.split_left(top, 0.28, vec![Tab::Library, Tab::Project]);
+                surface.split_right(viewer, 0.75, vec![Tab::Properties, Tab::Preview]);
             }
         }
         dock
