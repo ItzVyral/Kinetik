@@ -44,7 +44,8 @@ impl Gray {
         Self::from_rgba(img.data.data(), w, h, k)
     }
 
-    fn from_rgba(data: &[u8], w: usize, h: usize, k: usize) -> Self {
+    /// Réduction d'une image RGBA `w`×`h` par blocs de `k`×`k` px.
+    pub fn from_rgba(data: &[u8], w: usize, h: usize, k: usize) -> Self {
         let (gw, gh) = ((w / k).max(1), (h / k).max(1));
         let mut px = vec![0.0; gw * gh];
         for y in 0..gh {
