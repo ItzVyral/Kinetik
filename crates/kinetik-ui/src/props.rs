@@ -143,6 +143,17 @@ pub enum EffectField {
     StartAngle,
     Center,
     Value,
+    InputBlack,
+    InputWhite,
+    Gamma,
+    OutputBlack,
+    OutputWhite,
+    Exposure,
+    Hue,
+    Saturation,
+    Lightness,
+    Brightness,
+    Contrast,
 }
 
 impl EffectField {
@@ -181,6 +192,17 @@ impl EffectField {
             F::StartAngle => "Angle de départ",
             F::Center => "Centre",
             F::Value => "Valeur",
+            F::InputBlack => "Noir en entrée",
+            F::InputWhite => "Blanc en entrée",
+            F::Gamma => "Gamma",
+            F::OutputBlack => "Noir en sortie",
+            F::OutputWhite => "Blanc en sortie",
+            F::Exposure => "Exposition",
+            F::Hue => "Teinte",
+            F::Saturation => "Saturation",
+            F::Lightness => "Luminosité",
+            F::Brightness => "Luminosité",
+            F::Contrast => "Contraste",
         }
     }
 }
@@ -200,6 +222,11 @@ pub fn effect_label(e: &Effect) -> String {
         Effect::Echo { .. } => "Écho".into(),
         Effect::LinearWipe { .. } => "Balayage linéaire".into(),
         Effect::RadialWipe { .. } => "Balayage radial".into(),
+        Effect::Levels { .. } => "Niveaux".into(),
+        Effect::Curves { .. } => "Courbes".into(),
+        Effect::Exposure { .. } => "Exposition".into(),
+        Effect::HueSaturation { .. } => "Teinte/Saturation".into(),
+        Effect::BrightnessContrast { .. } => "Luminosité et contraste".into(),
         Effect::SliderControl { name, .. } => format!("Glissière « {name} »"),
         Effect::PointControl { name, .. } => format!("Point « {name} »"),
         Effect::CheckboxControl { name, .. } => format!("Case « {name} »"),
@@ -226,8 +253,18 @@ pub fn effect_fields(e: &Effect) -> &'static [EffectField] {
         Effect::Echo { .. } => &[F::Time, F::Count, F::StartIntensity, F::Decay],
         Effect::LinearWipe { .. } => &[F::Completion, F::Angle, F::Feather],
         Effect::RadialWipe { .. } => &[F::Completion, F::StartAngle, F::Center, F::Feather],
+        Effect::Levels { .. } => &[
+            F::InputBlack,
+            F::InputWhite,
+            F::Gamma,
+            F::OutputBlack,
+            F::OutputWhite,
+        ],
+        Effect::Exposure { .. } => &[F::Exposure, F::Offset, F::Gamma],
+        Effect::HueSaturation { .. } => &[F::Hue, F::Saturation, F::Lightness],
+        Effect::BrightnessContrast { .. } => &[F::Brightness, F::Contrast],
         Effect::SliderControl { .. } | Effect::PointControl { .. } => &[F::Value],
-        Effect::CheckboxControl { .. } => &[],
+        Effect::CheckboxControl { .. } | Effect::Curves { .. } => &[],
     }
 }
 
@@ -282,6 +319,20 @@ macro_rules! effect_field_impl {
             (Effect::RadialWipe { center, .. }, F::Center) => center $($r)*,
             (Effect::SliderControl { value, .. }, F::Value) => value $($r)*,
             (Effect::PointControl { value, .. }, F::Value) => value $($r)*,
+            (Effect::Levels { input_black, .. }, F::InputBlack) => input_black $($r)*,
+            (Effect::Levels { input_white, .. }, F::InputWhite) => input_white $($r)*,
+            (Effect::Levels { gamma, .. } | Effect::Exposure { gamma, .. }, F::Gamma) => {
+                gamma $($r)*
+            }
+            (Effect::Levels { output_black, .. }, F::OutputBlack) => output_black $($r)*,
+            (Effect::Levels { output_white, .. }, F::OutputWhite) => output_white $($r)*,
+            (Effect::Exposure { exposure, .. }, F::Exposure) => exposure $($r)*,
+            (Effect::Exposure { offset, .. }, F::Offset) => offset $($r)*,
+            (Effect::HueSaturation { hue, .. }, F::Hue) => hue $($r)*,
+            (Effect::HueSaturation { saturation, .. }, F::Saturation) => saturation $($r)*,
+            (Effect::HueSaturation { lightness, .. }, F::Lightness) => lightness $($r)*,
+            (Effect::BrightnessContrast { brightness, .. }, F::Brightness) => brightness $($r)*,
+            (Effect::BrightnessContrast { contrast, .. }, F::Contrast) => contrast $($r)*,
             _ => return None,
         })
     }};
