@@ -4,6 +4,7 @@
 //! que du projet et du temps, [`Renderer`] ne fait que l'exécuter sur le GPU.
 
 mod canvas;
+pub mod color_fx;
 mod expr;
 pub mod footage;
 pub mod gpu;
