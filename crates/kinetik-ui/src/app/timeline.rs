@@ -202,6 +202,16 @@ fn snap_time(s: &State, comp: &Composition, t: f64, pps: f32, exclude: Option<us
     let mut c = ruler::grid_candidates(t, tempo.as_ref(), fps);
     c.push(s.time);
     c.extend(comp.markers.iter().map(|m| m.time(tempo.as_ref())));
+    // Magnétisme sur les frappes de grosse caisse et de caisse claire proches.
+    for kind in [kinetik_core::HitKind::Kick, kinetik_core::HitKind::Snare] {
+        let times = comp.hit_times(kind);
+        let k = times.partition_point(|&h| h < t);
+        c.extend(
+            times[k.saturating_sub(1)..(k + 1).min(times.len())]
+                .iter()
+                .copied(),
+        );
+    }
     for (i, l) in comp.layers.iter().enumerate() {
         if Some(i) == exclude {
             continue;
@@ -657,7 +667,12 @@ fn draw_waveform(ui: &mut egui::Ui, s: &State, comp: &Composition, rect: Rect, s
     );
     let mid = rect.center().y;
     let half = rect.height() / 2.0 - 2.0;
-    let color = Color32::from_rgb(90, 200, 160);
+    // Atténuée sous les frappes, qui restent lisibles par-dessus.
+    let color = if comp.hits.is_empty() {
+        Color32::from_rgb(90, 200, 160)
+    } else {
+        Color32::from_rgb(52, 96, 84)
+    };
     for (c, (lo, hi)) in w.peaks(t0, t1, cols).into_iter().enumerate() {
         let x = rect.left() + c as f32 + 0.5;
         p.vline(
@@ -665,6 +680,48 @@ fn draw_waveform(ui: &mut egui::Ui, s: &State, comp: &Composition, rect: Rect, s
             (mid - hi.clamp(-1.0, 1.0) * half)
                 ..=(mid - lo.clamp(-1.0, 1.0) * half).max(mid - hi.clamp(-1.0, 1.0) * half + 1.0),
             Stroke::new(1.0, color),
+        );
+    }
+    draw_hits(&p, comp, rect, sc);
+}
+
+/// Couleur des frappes de chaque type (timeline).
+pub(super) fn hit_color(kind: kinetik_core::HitKind) -> Color32 {
+    match kind {
+        kinetik_core::HitKind::Kick => Color32::from_rgb(255, 90, 90),
+        kinetik_core::HitKind::Snare => Color32::from_rgb(255, 210, 80),
+        kinetik_core::HitKind::Hat => Color32::from_rgb(110, 220, 255),
+        kinetik_core::HitKind::Bass => Color32::from_rgb(190, 130, 255),
+        kinetik_core::HitKind::Voice => Color32::from_rgb(255, 140, 200),
+    }
+}
+
+/// Frappes détectées par-dessus la forme d'onde : une rangée par type.
+fn draw_hits(p: &egui::Painter, comp: &Composition, rect: Rect, sc: Scale) {
+    let kinds: Vec<_> = kinetik_core::HitKind::ALL
+        .into_iter()
+        .filter(|k| !comp.hit_times(*k).is_empty())
+        .collect();
+    if kinds.is_empty() {
+        return;
+    }
+    let row = rect.height() / kinds.len() as f32;
+    let (t0, t1) = (sc.t(rect.left()), sc.t(rect.right()));
+    for (r, kind) in kinds.iter().enumerate() {
+        let y = rect.top() + r as f32 * row;
+        let color = hit_color(*kind);
+        let times = comp.hit_times(*kind);
+        let from = times.partition_point(|&t| t < t0);
+        for &t in times[from..].iter().take_while(|&&t| t <= t1) {
+            let x = sc.x(t);
+            p.vline(x, y + 1.0..=y + row - 1.0, Stroke::new(2.0, color));
+        }
+        p.text(
+            Pos2::new(rect.left() + 3.0, y + row / 2.0),
+            egui::Align2::LEFT_CENTER,
+            kind.key()[..1].to_uppercase(),
+            egui::FontId::monospace(9.0),
+            color,
         );
     }
 }

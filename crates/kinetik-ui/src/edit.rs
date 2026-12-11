@@ -70,6 +70,28 @@ pub fn attach_music(project: &mut Project, comp_id: &str, path: &std::path::Path
     id
 }
 
+/// Ajoute un média audio (piste séparée…) sans l'attacher ; renvoie son identifiant (celui
+/// d'un média déjà présent au même chemin s'il existe).
+pub fn add_audio(
+    project: &mut Project,
+    path: &std::path::Path,
+    project_dir: Option<&std::path::Path>,
+) -> String {
+    let stored = asset_path(path, project_dir);
+    if let Some((id, _)) = project.assets.iter().find(|(_, a)| a.path == stored) {
+        return id.clone();
+    }
+    let id = asset_id(project, path);
+    project.assets.insert(
+        id.clone(),
+        kinetik_core::Asset {
+            path: stored,
+            ..Default::default()
+        },
+    );
+    id
+}
+
 /// Identifiant d'asset libre tiré du nom du fichier (`clip`, `clip_2`…).
 pub fn asset_id(project: &Project, path: &std::path::Path) -> String {
     let stem = path

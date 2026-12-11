@@ -8,6 +8,7 @@ mod context;
 pub mod export;
 mod frames;
 mod graph;
+mod hits;
 mod learn;
 mod library;
 mod ops;
@@ -134,6 +135,8 @@ pub struct State {
     pub segment_prompt: bool,
     /// Alt enfoncé au début d'un coup de Roto Brush (arrière-plan).
     pub roto_alt: bool,
+    /// Analyse des frappes en cours.
+    pub hits_job: Option<hits::Job>,
     /// Espace de travail demandé (appliqué par l'application, qui possède la disposition).
     workspace: Option<workspace::Workspace>,
     status: Option<(String, Instant)>,
@@ -237,6 +240,7 @@ impl State {
             segment: None,
             segment_prompt: false,
             roto_alt: false,
+            hits_job: None,
             thumbs: thumbs::Thumbs::default(),
             library: library::LibraryState::default(),
             status: None,
@@ -805,6 +809,7 @@ impl eframe::App for KinetikApp {
         if s.playing
             || s.queue.busy()
             || s.segment.is_some()
+            || s.hits_job.is_some()
             || s.music
                 .as_ref()
                 .is_some_and(|m| m.is_loading() || m.is_analyzing())
@@ -1027,6 +1032,7 @@ fn menus(ui: &mut egui::Ui, s: &mut State, dock: &mut DockState<Tab>) {
                 Action::PulseBeat,
                 Action::PulseBass,
                 Action::BeatShake,
+                Action::DetectHits,
             ] {
                 menu_item(ui, s, a);
             }
@@ -1160,6 +1166,14 @@ fn status_bar(ui: &mut egui::Ui, s: &mut State) {
                 segment::cancel(s);
             }
         }
+        if s.hits_job.is_some() {
+            ui.separator();
+            ui.spinner();
+            ui.label("Frappes et pistes…");
+            if ui.link("Annuler").clicked() {
+                hits::cancel(s);
+            }
+        }
         if let Some(p) = s.queue.progress() {
             ui.separator();
             ui.add(
@@ -1266,6 +1280,7 @@ impl State {
         }
         export::poll(self);
         segment::poll(self);
+        hits::poll(self);
         match self.autosave.tick(&self.doc) {
             Ok(Some(p)) => self.set_status(format!("Sauvegarde automatique : {}", p.display())),
             Err(e) => self.set_status(format!("Sauvegarde automatique impossible : {e}")),
@@ -1876,6 +1891,7 @@ impl State {
                     }
                 });
             }
+            Action::DetectHits => hits::start(self),
             Action::BeatShake => {
                 if self.doc.comp().is_some_and(|c| c.tempo.is_none()) {
                     self.set_status(

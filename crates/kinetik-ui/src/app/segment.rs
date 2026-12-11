@@ -37,7 +37,7 @@ impl Job {
 }
 
 /// `kinetik-cli` à côté de l'exécutable (installation, AppImage, build), sinon dans le PATH.
-fn cli() -> PathBuf {
+pub(super) fn cli() -> PathBuf {
     std::env::current_exe()
         .ok()
         .and_then(|e| e.parent().map(|d| d.join("kinetik-cli")))
@@ -46,7 +46,7 @@ fn cli() -> PathBuf {
 }
 
 /// Commande de priorité minimale (`nice -n 19`) si `nice` existe.
-fn low_priority(program: &Path) -> Command {
+pub(super) fn low_priority(program: &Path) -> Command {
     let nice = Path::new("/usr/bin/nice");
     if nice.is_file() {
         let mut c = Command::new(nice);
@@ -94,7 +94,7 @@ fn watch(child: &mut Child, progress: &Arc<Mutex<(u64, u64, String)>>) {
 }
 
 /// Dossier des masques : `.kinetik-cache/masques` à côté du projet, sinon le cache utilisateur.
-fn mask_dir(s: &State) -> PathBuf {
+pub(super) fn mask_dir(s: &State) -> PathBuf {
     match s.doc.path.as_ref().and_then(|p| p.parent()) {
         Some(d) => d.join(".kinetik-cache").join("masques"),
         None => std::env::var_os("XDG_CACHE_HOME")
