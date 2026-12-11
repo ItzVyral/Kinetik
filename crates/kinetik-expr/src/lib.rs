@@ -389,6 +389,19 @@ impl Engine {
             c.set("bpm", tempo.map_or(0.0, |t| t.bpm)).map_err(js)?;
             c.set("tempoOffset", tempo.map_or(0.0, |t| t.offset))
                 .map_err(js)?;
+            let changes = tempo
+                .map(|t| t.changes.as_slice().to_vec())
+                .unwrap_or_default();
+            c.set(
+                "tempoBeats",
+                changes.iter().map(|ch| ch.beat).collect::<Vec<f64>>(),
+            )
+            .map_err(js)?;
+            c.set(
+                "tempoBpms",
+                changes.iter().map(|ch| ch.bpm).collect::<Vec<f64>>(),
+            )
+            .map_err(js)?;
             c.set(
                 "beatsPerBar",
                 tempo.map_or(4.0, |t| f64::from(t.beats_per_bar)),

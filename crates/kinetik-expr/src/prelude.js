@@ -244,8 +244,24 @@ Object.defineProperty(globalThis, "outPoint", { get: function () { return $c.out
 Object.defineProperty(globalThis, "thisProperty", { get: function () { return $wrap(value, $c.layer, $c.path); } });
 
 // --- Extensions Kinetik : temps musicaux, audio, décalages -----------------------------------
-function $beatAt(t) { return $c.bpm > 0 ? (t - $c.tempoOffset) * $c.bpm / 60 : 0; }
-Object.defineProperty(globalThis, "bpm", { get: function () { return $c.bpm; } });
+// Carte de tempo : segments à BPM constant à partir de beats donnés (tempoBeats, tempoBpms).
+function $tempoWalk(t) {
+  let at = $c.tempoOffset, beat = 0, bpm = $c.bpm;
+  const B = $c.tempoBeats || [], P = $c.tempoBpms || [];
+  for (let i = 0; i < B.length; i++) {
+    const end = at + (B[i] - beat) * 60 / bpm;
+    if (t <= end) break;
+    at = end; beat = B[i]; bpm = P[i];
+  }
+  return [at, beat, bpm];
+}
+function $beatAt(t) {
+  if ($c.bpm <= 0) return 0;
+  const w = $tempoWalk(t);
+  return w[1] + (t - w[0]) * w[2] / 60;
+}
+function $bpmAt(t) { return $c.bpm > 0 ? $tempoWalk(t)[2] : 0; }
+Object.defineProperty(globalThis, "bpm", { get: function () { return $bpmAt(time); } });
 Object.defineProperty(globalThis, "beat", { get: function () { return $beatAt(time); } });
 Object.defineProperty(globalThis, "bar", { get: function () { return Math.floor($beatAt(time) / $c.beatsPerBar) + 1; } });
 Object.defineProperty(globalThis, "beatPhase", { get: function () { const b = $beatAt(time); return b - Math.floor(b); } });
@@ -271,7 +287,7 @@ function onHit(kind, decay, t) {
   const a = ($c.hits && $c.hits[String(kind)]) || [];
   const n = $lastHit(String(kind), t);
   if (n === 0) return 0;
-  const unit = $c.bpm > 0 ? 60 / $c.bpm : 0.5;
+  const unit = $c.bpm > 0 ? 60 / $bpmAt(t) : 0.5;
   return Math.exp(-decay * (t - a[n - 1]) / unit);
 }
 function onKick(decay, t) { return onHit("kick", decay, t); }

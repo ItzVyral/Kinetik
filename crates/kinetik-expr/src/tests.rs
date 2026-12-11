@@ -182,6 +182,30 @@ fn comp_markers_keys_and_music() {
     near(f(1.75, "onHat()"), 0.0);
     near(f(1.75, "hitCount(\"kick\")"), 2.0);
     near(f(2.0, "hitCount(\"kick\")"), 3.0);
+    // Carte de tempo : 60 BPM à partir du temps 8 (4 s à 120 BPM).
+    let mut slow = comp();
+    slow.tempo = slow.tempo.map(|t| {
+        t.with_changes(&[kinetik_core::TempoChange {
+            beat: 8.0,
+            bpm: 60.0,
+        }])
+    });
+    let e2 = Engine::new().unwrap();
+    let g = |t: f64, code: &str| {
+        let scope = Scope {
+            comp: Arc::new(slow.clone()),
+            layer: 1,
+            path: "transform.rotation".into(),
+            time: t,
+            audio: None,
+        };
+        e2.evaluate(scope, code, &ExprValue::Num(0.0))
+            .unwrap()
+            .num()
+    };
+    near(g(5.0, "beat"), 9.0);
+    near(g(5.0, "bpm"), 60.0);
+    near(g(2.0, "bpm"), 120.0);
     near(f(0.0, "stagger(3, 5, 0.1)"), 0.3);
     near(f(0.0, "stagger(0, 5, 0.1, \"center\")"), 0.2);
     // Enveloppe basse normalisée (max 4) au pas de 0,5 s, échantillons centrés : à 1 s, entre
