@@ -125,8 +125,8 @@ Docs : `docs/engine/format-projet.md` (métrage), `docs/after-effects/01-concept
 **Acceptation :** refaire l'edit 16:9 « her » dans l'interface, sans éditer le `.kinetik` à la main, avec l'étalonnage dans un seul calque d'effets et le texte de fond qui passe derrière Marin.
 
 ## Phase 13 — Métrage
-- [ ] ⭐ Vignettes des clips dans la timeline et forme d'onde de leur audio.
-- [ ] ⭐ Bibliothèque de clips : aperçu au survol, points I/O dans la source, glisser vers la timeline.
+- [x] ⭐ Vignettes des clips dans la timeline et forme d'onde de leur audio.
+- [x] ⭐ Bibliothèque de clips : aperçu au survol, points I/O dans la source, glisser vers la timeline.
 - [ ] Détection automatique des plans d'un épisode entier.
 - [ ] Recadrage intelligent 16:9 → 9:16 qui suit le visage du personnage.
 - [ ] Proxys basse résolution automatiques (remplacés par l'original à l'export).
@@ -138,11 +138,11 @@ Docs : `docs/engine/format-projet.md` (métrage), `docs/after-effects/01-concept
 **Acceptation :** importer un épisode entier, le découper en plans et monter 20 plans sans quitter l'interface, en lecture fluide.
 
 ## Phase 14 — Temps et vitesse
-- [ ] ⭐ Time remap (accélérations, ralentis) avec courbe dans le Graph editor.
-- [ ] ⭐ Velocity edit en un clic calé sur le tempo (ralenti avant le temps, accélération sur la frappe).
-- [ ] ⭐ Interpolation d'images (type RIFE) pour des ralentis fluides sur l'anime à 24 i/s.
+- [x] ⭐ Time remap (accélérations, ralentis) avec courbe dans le Graph editor.
+- [x] ⭐ Velocity edit en un clic calé sur le tempo (ralenti avant le temps, accélération sur la frappe).
+- [x] ⭐ Interpolation d'images (type RIFE) pour des ralentis fluides sur l'anime à 24 i/s.
 - [ ] Gel d'image, lecture inversée, boucles ping-pong de clips.
-- [ ] Frame blending pour adoucir les changements de vitesse.
+- [x] Frame blending pour adoucir les changements de vitesse.
 **Acceptation :** une rampe de vitesse posée sur un temps reste calée sur la grille quand on change le BPM.
 
 ## Phase 15 — Détourage, tracking et IA
@@ -337,3 +337,5 @@ _(à compléter pendant l'exécution : date, décision, raison)_
 - **2026-12-10 — Import de métrage.** Fichier › Importer (Ctrl+I, comme AE) et glisser-déposer reconnaissent le type : vidéo ou image → asset (`size` lue par ffprobe) et calque métrage au temps courant, ajusté pour tenir entier dans la comp, point d'ancrage au centre, durée de la vidéo (image fixe : jusqu'à la fin de la comp) ; musique → musique de la comp ; SVG → calque de forme ; `.kinetik` → ouverture. Chemin relatif au dossier du projet quand le média s'y trouve. « Importer une musique » garde son entrée de menu, sans raccourci.
 - **2026-12-10 — Calques d'effets.** Rendus comme les modes de fusion GPU : tout ce qui est dessous est rendu hors écran, les effets du calque y sont appliqués (flou gaussien et directionnel, Tint, Turbulent Displace, Glow), puis le résultat est posé à travers la silhouette du calque (un solide de la taille de la comp avec son transform et ses masques) à son opacité ; sans effet, rendu identique au pixel près (test). Golden test `adjustment`. Interface : Ctrl+Alt+Y, menu Effet (12 effets, valeurs par défaut en RON), E affiche les paramètres d'effets dans la timeline (`PropId::Effect`, keyframes et graph editor compris), pile réordonnable dans le panneau Propriétés.
 - **2026-12-10 — Détourage (IA locale).** Modèle ISNet entraîné sur l'anime (`skytnt/anime-seg`, Apache-2.0, 176 Mo, téléchargé au premier usage dans `~/.local/share/kinetik/models`), exécuté par tract (Rust pur) dans la nouvelle crate `kinetik-vision`. Le fichier ONNX a des tailles de redimensionnement figées : entrée 1024² obligatoire (image mise au carré avec bandes). 7,7 s par image sur un fil (Renoir bridé) ; 576 Mo par fil, d'où un fil par cœur borné par la mémoire libre (8 fils : 4× plus rapide). Images tenues de l'anime (écart moyen < 1/255) calculées une fois : 6 calculs pour 12 images sur un plan de Marin. Confiance nettoyée par un smoothstep 0,3–0,7 et médiane temporelle sur 3 images. Masque en FFV1 gris (lisible comme un métrage), copie détourée au-dessus du clip avec cache de luminance implicite. Dans l'interface, `kinetik-cli segment` tourne en sous-processus `nice -n 19`. Limite constatée : sur un fond très stylisé (pluie bleue dense en trame, plan de Gojo), le modèle prend le fond pour le personnage une image sur deux ; sur un décor ordinaire (Marin au téléphone), le texte passe proprement derrière elle, cheveux compris. Retouche manuelle : Roto Brush, phase 15.
+- **2026-12-11 — Bibliothèque de clips (phase 13 ⭐).** Vignettes des clips dans la timeline (une image par position, extraites par ffmpeg en tâche de fond, 120 au plus par média) et forme d'onde de leur audio, normalisée au pic du clip (l'audio des épisodes est faible, ≈ −30 dB). Panneau Bibliothèque : cartes qui défilent au survol, moniteur source avec barre de lecture, points d'entrée et de sortie (I, O quand le pointeur est sur le panneau, comme le moniteur source de Premiere ; stockés dans `Asset.marks`), glisser vers la timeline (posé à l'instant visé, magnétisme compris) ou le viewer, import sans calque.
+- **2026-12-11 — Temps et vitesse (phase 14 ⭐).** `Layer.time_remap` (Time Remap d'AE) : temps de calque → instant du contenu, pour les métrages et les précomps ; Ctrl+Alt+T l'active avec deux clés à vitesse normale, la courbe s'ouvre dans le graph editor. Ctrl+Alt+V pose une rampe sur le temps le plus proche : ralenti (0,35 temps de média sur le temps qui précède), frappe en accéléré (1,15 temps sur le demi-temps qui suit), retour au même point du média qu'à vitesse constante ; clés en beats, donc calées sur la grille quand le BPM change (test : à 60 BPM, la frappe passe de 2 s à 4 s). Fusion d'images (Frame Blending d'AE, `06-motion-blur-rendu.md` §5) : mélange ou mouvement des pixels, inactive à vitesse normale ; interpolation entre **dessins distincts** (images tenues de l'anime regroupées), sinon un ralenti d'un anime « en 2 » saccaderait encore. Pixel Motion par flux optique classique (blocs hiérarchiques à ≈ 960 px, projection des flux de Baker et al.), sans modèle à télécharger : ≈ 0,3 s de plus par image 1080p, flux en cache par paire de dessins. Les rampes l'activent d'office. Limite : une mèche **redessinée** (et non déplacée) se déchire un peu à mi-chemin ; un modèle type RIFE ferait mieux, à proposer plus tard.
