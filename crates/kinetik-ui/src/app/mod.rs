@@ -1882,7 +1882,7 @@ impl State {
                         "Secousse sur les temps : attachez d'abord une musique (tempo)",
                     );
                 } else {
-                    let targets: Vec<usize> = sel.iter().copied().collect();
+                    let targets: Vec<usize> = sel.to_vec();
                     let mut k = None;
                     self.doc.edit("Secousse caméra", |c| {
                         k = Some(edit::beat_shake(c, &targets));
