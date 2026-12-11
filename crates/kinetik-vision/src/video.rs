@@ -163,61 +163,8 @@ pub fn segment_clip(
     }
     drop(res_tx);
 
-    let mut dec = Command::new("ffmpeg")
-        .args([
-            "-v",
-            "error",
-            "-ss",
-            &format!("{:.6}", start.max(0.0)),
-            "-i",
-        ])
-        .arg(input)
-        .args([
-            "-t",
-            &format!("{:.6}", duration.max(0.0)),
-            "-an",
-            "-f",
-            "rawvideo",
-            "-pix_fmt",
-            "rgba",
-            "-",
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("ffmpeg introuvable : {e}"))?;
-    if let Some(dir) = output.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("{} : {e}", dir.display()))?;
-    }
-    let mut enc = Command::new("ffmpeg")
-        .args([
-            "-v",
-            "error",
-            "-y",
-            "-f",
-            "rawvideo",
-            "-pix_fmt",
-            "gray",
-            "-s",
-            &format!("{w}x{h}"),
-            "-r",
-            &format!("{}", info.fps),
-            "-i",
-            "-",
-            "-c:v",
-            "ffv1",
-            "-level",
-            "3",
-            "-pix_fmt",
-            "gray",
-        ])
-        .arg(output)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("ffmpeg introuvable : {e}"))?;
+    let mut dec = spawn_decoder(input, start, duration)?;
+    let mut enc = spawn_encoder(output, w, h, info.fps)?;
     let (Some(mut src), Some(mut sink)) = (dec.stdout.take(), enc.stdin.take()) else {
         return Err("ffmpeg : flux indisponibles".into());
     };
@@ -365,6 +312,144 @@ pub fn segment_clip(
     Ok(summary)
 }
 
+/// ffmpeg qui décode `input` de `start` à `start + duration` (s) en RGBA sur sa sortie.
+pub(crate) fn spawn_decoder(
+    input: &Path,
+    start: f64,
+    duration: f64,
+) -> Result<std::process::Child, String> {
+    Command::new("ffmpeg")
+        .args([
+            "-v",
+            "error",
+            "-ss",
+            &format!("{:.6}", start.max(0.0)),
+            "-i",
+        ])
+        .arg(input)
+        .args([
+            "-t",
+            &format!("{:.6}", duration.max(0.0)),
+            "-an",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgba",
+            "-",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("ffmpeg introuvable : {e}"))
+}
+
+/// ffmpeg qui encode les masques gris `w`×`h` lus sur son entrée en FFV1 dans `output`.
+pub(crate) fn spawn_encoder(
+    output: &Path,
+    w: usize,
+    h: usize,
+    fps: f64,
+) -> Result<std::process::Child, String> {
+    if let Some(dir) = output.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{} : {e}", dir.display()))?;
+    }
+    Command::new("ffmpeg")
+        .args([
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "gray",
+            "-s",
+            &format!("{w}x{h}"),
+            "-r",
+            &format!("{fps}"),
+            "-i",
+            "-",
+            "-c:v",
+            "ffv1",
+            "-level",
+            "3",
+            "-pix_fmt",
+            "gray",
+        ])
+        .arg(output)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("ffmpeg introuvable : {e}"))
+}
+
+/// Roto Brush sur un clip ([`crate::roto`]) : de `start` à `start + duration` (s du média),
+/// coups de pinceau `strokes` (instants en s du média, posés sur l'image la plus proche ; la
+/// première image doit en avoir un de premier plan). Masque écrit comme celui de
+/// [`segment_clip`]. `progress(fait, total)` renvoie `false` pour arrêter.
+pub fn roto_clip(
+    input: &Path,
+    strokes: &[kinetik_core::RotoStroke],
+    start: f64,
+    duration: f64,
+    output: &Path,
+    progress: &mut dyn FnMut(u64, u64) -> bool,
+) -> Result<Summary, String> {
+    let info = probe(input)?;
+    let (w, h) = (info.width, info.height);
+    let total = (duration * info.fps).round().max(1.0) as u64;
+    let mut dec = spawn_decoder(input, start, duration)?;
+    let mut enc = spawn_encoder(output, w, h, info.fps)?;
+    let (Some(mut src), Some(mut sink)) = (dec.stdout.take(), enc.stdin.take()) else {
+        return Err("ffmpeg : flux indisponibles".into());
+    };
+    let mut roto = crate::roto::Roto::new(w, h);
+    let mut frame = vec![0u8; w * h * 4];
+    let mut summary = Summary {
+        frames: 0,
+        inferred: 0,
+    };
+    let mut result = Ok(());
+    let mut k = 0u64;
+    while src.read_exact(&mut frame).is_ok() {
+        let here: Vec<&kinetik_core::RotoStroke> = strokes
+            .iter()
+            .filter(|s| ((s.t - start) * info.fps).round() as i64 == k as i64)
+            .collect();
+        let mask = match roto.step(&frame, &here) {
+            Ok(m) => m,
+            Err(e) => {
+                result = Err(e);
+                break;
+            }
+        };
+        if let Err(e) = sink.write_all(&mask) {
+            result = Err(format!("écriture du masque : {e}"));
+            break;
+        }
+        summary.frames += 1;
+        summary.inferred += 1;
+        k += 1;
+        if !progress(k, total.max(k)) {
+            result = Err("Roto Brush interrompu".into());
+            break;
+        }
+    }
+    drop(sink);
+    let _ = dec.kill();
+    let _ = dec.wait();
+    let status = enc.wait().map_err(|e| e.to_string())?;
+    result?;
+    if !status.success() || summary.frames == 0 {
+        return Err(format!(
+            "{} : encodage du masque impossible",
+            output.display()
+        ));
+    }
+    Ok(summary)
+}
+
 /// Tous les fils sont-ils terminés ?
 fn res_rx_closed(workers: &[std::thread::JoinHandle<()>]) -> bool {
     workers.iter().all(std::thread::JoinHandle::is_finished)
@@ -381,6 +466,63 @@ mod tests {
             median3(&[0, 255, 10], &[255, 255, 200], &[0, 0, 100]),
             vec![0, 255, 100]
         );
+    }
+
+    /// Roto Brush sur une vraie vidéo (ffmpeg) : disque rose cerné de noir qui se déplace de
+    /// 5 px par image, un coup de pinceau sur la première image ; le masque le suit.
+    #[test]
+    fn roto_follows_a_moving_subject() {
+        let dir = std::env::temp_dir().join(format!("kinetik-roto-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let input = dir.join("disque.mkv");
+        let d = "hypot(X-(80+5*N),Y-60)";
+        let geq = format!(
+            "geq=r='if(lt({d},27),240,if(lt({d},30),30,180))':g='if(lt({d},27),150,if(lt({d},30),20,220))':b='if(lt({d},27),170,if(lt({d},30),30,230))'"
+        );
+        let ok = Command::new("ffmpeg")
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+            .arg(format!("color=c=black:s=320x120:r=12:d=1,{geq}"))
+            .args(["-c:v", "ffv1", "-pix_fmt", "bgr0"])
+            .arg(&input)
+            .status()
+            .is_ok_and(|s| s.success());
+        if !ok {
+            eprintln!("ffmpeg absent : test sauté");
+            return;
+        }
+        let strokes = [kinetik_core::RotoStroke {
+            t: 0.0,
+            foreground: true,
+            radius: 5.0,
+            points: vec![(75.0, 60.0), (85.0, 60.0)],
+        }];
+        let output = dir.join("masque.mkv");
+        let summary = roto_clip(&input, &strokes, 0.0, 1.0, &output, &mut |_, _| true).unwrap();
+        assert_eq!(summary.frames, 12);
+        let out = Command::new("ffmpeg")
+            .args(["-v", "error", "-i"])
+            .arg(&output)
+            .args(["-f", "rawvideo", "-pix_fmt", "gray", "-"])
+            .output()
+            .unwrap();
+        let (w, h) = (320usize, 120usize);
+        assert_eq!(out.stdout.len(), w * h * 12);
+        for (n, m) in out.stdout.chunks_exact(w * h).enumerate() {
+            let cx = 80.0 + 5.0 * n as f64;
+            let wrong = m
+                .iter()
+                .enumerate()
+                .filter(|(i, v)| {
+                    let (x, y) = ((i % w) as f64, (i / w) as f64);
+                    let inside = (x - cx).hypot(y - 60.0) < 29.0;
+                    // Bord anticrénelé exclu.
+                    let edge = ((x - cx).hypot(y - 60.0) - 29.0).abs() < 2.0;
+                    !edge && ((**v > 127) != inside)
+                })
+                .count();
+            assert!(wrong < w * h / 200, "image {n} : {wrong} pixels faux");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
