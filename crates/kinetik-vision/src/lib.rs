@@ -5,6 +5,7 @@
 //! Copyright (c) 2026 ItzVyral — PolyForm Noncommercial 1.0.0.
 
 pub mod roto;
+pub mod shots;
 pub mod video;
 
 use std::path::{Path, PathBuf};
