@@ -1623,6 +1623,13 @@ impl State {
             Ok(d) => {
                 self.doc = d;
                 self.document_loaded();
+                let n = self.doc.relinked.len();
+                if n > 0 {
+                    self.set_status(format!(
+                        "{n} média(s) introuvable(s) retrouvé(s) ailleurs (nom ou empreinte) : \
+                         enregistrez pour garder les nouveaux chemins"
+                    ));
+                }
             }
             Err(e) => self.set_status(e.to_string()),
         }

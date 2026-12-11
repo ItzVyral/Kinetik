@@ -54,6 +54,8 @@ pub struct Document {
     /// Incrémenté à chaque modification : clé du cache d'images.
     pub revision: u64,
     saved_revision: u64,
+    /// Médias relocalisés à l'ouverture (identifiants).
+    pub relinked: Vec<String>,
 }
 
 /// Composition par défaut : 1080p, 30 img/s, 10 s, fond clair du guide de style.
@@ -91,14 +93,24 @@ impl Document {
             selection: Selection::default(),
             revision: 0,
             saved_revision: 0,
+            relinked: Vec::new(),
         }
     }
 
+    /// Ouvre un projet ; ses médias introuvables sont cherchés (nom de fichier, empreinte
+    /// SHA-256) dans les dossiers usuels, cf. [`Document::relinked`].
     pub fn open(path: &Path) -> Result<Self, kinetik_io::IoError> {
-        Ok(Self::new(
-            kinetik_io::load_project(path)?,
-            Some(path.to_owned()),
-        ))
+        let mut project = kinetik_io::load_project(path)?;
+        let dir = path.parent();
+        let relinked =
+            kinetik_io::media::relink(&mut project, dir, &kinetik_io::media::default_roots(dir));
+        let mut doc = Self::new(project, Some(path.to_owned()));
+        doc.relinked = relinked.into_iter().map(|(id, _)| id).collect();
+        if !doc.relinked.is_empty() {
+            // Chemins mis à jour : à enregistrer.
+            doc.revision = 1;
+        }
+        Ok(doc)
     }
 
     /// Enregistre sous `path` (ou le chemin courant).
@@ -107,6 +119,8 @@ impl Document {
             .map(Path::to_owned)
             .or_else(|| self.path.clone())
             .ok_or("aucun chemin d'enregistrement")?;
+        // Empreintes des nouveaux médias (une fois) : relocalisation à la prochaine ouverture.
+        kinetik_io::media::fill_hashes(&mut self.project, path.parent());
         kinetik_io::save_project(&path, &self.project).map_err(|e| e.to_string())?;
         self.path = Some(path);
         self.saved_revision = self.revision;
