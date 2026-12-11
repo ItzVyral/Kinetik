@@ -153,6 +153,7 @@ pub fn layer_menu(ui: &mut egui::Ui, s: &mut State, i: usize) {
     ui.menu_button("Rythme", |ui| {
         menu_item(ui, s, Action::PulseBeat);
         menu_item(ui, s, Action::PulseBass);
+        menu_item(ui, s, Action::BeatShake);
         if ui.button("Retirer les expressions").clicked() {
             let sel: Vec<usize> = s.doc.selection.layers.iter().copied().collect();
             s.doc.edit("Retirer les expressions", |c| {

@@ -1026,6 +1026,7 @@ fn menus(ui: &mut egui::Ui, s: &mut State, dock: &mut DockState<Tab>) {
                 Action::SnapToBeat,
                 Action::PulseBeat,
                 Action::PulseBass,
+                Action::BeatShake,
             ] {
                 menu_item(ui, s, a);
             }
@@ -1874,6 +1875,26 @@ impl State {
                         }
                     }
                 });
+            }
+            Action::BeatShake => {
+                if self.doc.comp().is_some_and(|c| c.tempo.is_none()) {
+                    self.set_status(
+                        "Secousse sur les temps : attachez d'abord une musique (tempo)",
+                    );
+                } else {
+                    let targets: Vec<usize> = sel.iter().copied().collect();
+                    let mut k = None;
+                    self.doc.edit("Secousse caméra", |c| {
+                        k = Some(edit::beat_shake(c, &targets));
+                    });
+                    if let Some(k) = k {
+                        self.doc.selection.only_layer(k);
+                        self.set_status(
+                            "Secousse caméra : réglez amplitude, rotation, zoom et amorti dans \
+                             les effets du calque « Secousse caméra »",
+                        );
+                    }
+                }
             }
             Action::Duplicate => {
                 if let Some(&i) = sel.first() {

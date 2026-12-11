@@ -191,6 +191,16 @@ pub fn panel(ui: &mut egui::Ui, s: &mut State) {
         {
             s.request(Action::PulseBass);
         }
+        if ui
+            .add_enabled(
+                has_music,
+                egui::Button::new("Secousse caméra sur les temps"),
+            )
+            .on_hover_text("Toute la scène tremble sur chaque temps (ou les calques sélectionnés)")
+            .clicked()
+        {
+            s.request(Action::BeatShake);
+        }
     });
 
     step_title(ui, 6, "Exporter", false);
