@@ -38,7 +38,8 @@ Légende : **v0.1** = MVP utilisable · **v0.2** = parité « typo cinétique »
 | Templates | Editorial Night + 4 autres, paroles → animation auto | v0.2 |
 | Divers | Annuler illimité, autosave, palette de commandes, raccourcis AE | v0.1 |
 | Divers | Plugins tiers (API) | v1.0+ |
-| Rotoscopie | Détourage automatique, Roto Brush, tracking | phases 12 et 15 (n'étaient pas prévus) |
+| Temps | Time Remap, Frame Blending (mélange, Pixel Motion) | phase 14 (fait) |
+| Rotoscopie | Détourage automatique (IA), Roto Brush (fait, phases 12 et 15) ; tracking | phase 15 |
 | 3D | Modèles glTF, extrusion | phase 19 |
 
 Feuille de route au-delà de la parité (time remap, étalonnage, particules, synchro par frappes, montage automatique, templates d'edit, IA) : `PLAN.md`, phases 12 à 21.
