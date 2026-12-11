@@ -267,6 +267,64 @@ pub fn velocity_ramp(layer: &mut Layer, beat: f64, tempo: &Tempo, comp_duration:
     true
 }
 
+/// Expressions de la secousse caméra (calque nul) : sur chaque temps, un à-coup aléatoire
+/// (position, rotation, zoom) qui s'amortit ; réglages par les curseurs du calque.
+const SHAKE_POSITION: &str = "var k = onBeat(effect(\"Amorti\")(\"Slider\")); \
+var b = Math.floor(beat); var a = effect(\"Amplitude\")(\"Slider\") * k; \
+[value[0] + a*noise(time*30 + b*13.1), value[1] + a*noise(time*30 + 71.7 + b*7.3)]";
+const SHAKE_ROTATION: &str = "value + effect(\"Rotation\")(\"Slider\") \
+* onBeat(effect(\"Amorti\")(\"Slider\")) * noise(time*25 + 191 + Math.floor(beat)*3.7)";
+const SHAKE_SCALE: &str = "var z = 1 + effect(\"Zoom\")(\"Slider\")/100 \
+* onBeat(effect(\"Amorti\")(\"Slider\")); [value[0]*z, value[1]*z]";
+
+/// Secousse de caméra calée sur les temps : un calque nul au centre de la comp, parent des
+/// calques `targets` sans parent (tous les calques sans parent si vide), porte les expressions
+/// de la secousse. À l'arrêt il est neutre : les calques ne bougent pas. Renvoie l'indice du
+/// nul.
+pub fn beat_shake(comp: &mut Composition, targets: &[usize]) -> usize {
+    let (w, h) = (f64::from(comp.size.0), f64::from(comp.size.1));
+    let id = comp.next_layer_id();
+    let ids: Vec<kinetik_core::LayerId> = comp
+        .layers
+        .iter()
+        .enumerate()
+        .filter(|(i, l)| {
+            (targets.is_empty() || targets.contains(i))
+                && l.parent.is_none()
+                && !matches!(l.kind, LayerKind::Camera(_) | LayerKind::Audio(_))
+        })
+        .filter_map(|(_, l)| l.id)
+        .collect();
+    for l in &mut comp.layers {
+        if l.id.is_some_and(|i| ids.contains(&i)) {
+            l.parent = Some(id);
+        }
+    }
+    let mut null = Layer::new("Secousse caméra", LayerKind::Null);
+    null.id = Some(id);
+    null.transform.anchor = Property::Static(DVec2::new(w / 2.0, h / 2.0));
+    null.transform.position = Property::Static(DVec2::new(w / 2.0, h / 2.0));
+    for (name, v) in [
+        ("Amplitude", 24.0),
+        ("Rotation", 1.5),
+        ("Zoom", 3.0),
+        ("Amorti", 8.0),
+    ] {
+        null.effects.push(kinetik_core::Effect::SliderControl {
+            name: name.into(),
+            value: Property::Static(v),
+        });
+    }
+    for (path, code) in [
+        ("transform.position", SHAKE_POSITION),
+        ("transform.rotation", SHAKE_ROTATION),
+        ("transform.scale", SHAKE_SCALE),
+    ] {
+        null.expressions.insert(path.into(), code.into());
+    }
+    insert_layer(comp, null)
+}
+
 /// Plage du média (s) affichée par le calque métrage `layer` : du début à la fin du calque,
 /// en temps de calque (= temps du média), calée sur les images à `fps`.
 pub fn footage_range(
@@ -957,6 +1015,28 @@ mod tests {
         // Désactivation.
         assert!(!toggle_time_remap(l, Some(&tempo), 10.0));
         assert!(l.time_remap.is_none());
+    }
+
+    #[test]
+    fn beat_shake_parents_free_layers_to_a_neutral_null() {
+        let mut c = comp();
+        c.tempo = Some(Tempo::new(120.0, 0.0, 4));
+        let a = insert_layer(&mut c, Layer::new("a", LayerKind::Null));
+        let _ = a;
+        insert_layer(&mut c, Layer::new("b", LayerKind::Null));
+        let b_id = c.layers[0].id;
+        c.layers[1].parent = b_id;
+        let n = beat_shake(&mut c, &[]);
+        assert_eq!(n, 0);
+        let null_id = c.layers[0].id;
+        // « b » (sans parent) est rattaché au nul ; « a » garde son parent.
+        assert_eq!(c.layers[1].parent, null_id);
+        assert_eq!(c.layers[2].parent, b_id);
+        // Nul neutre au repos : ancre = position, échelle 100 %.
+        let t = kinetik_anim::evaluate_transform(&c.layers[0].transform, 0.0, None);
+        assert_eq!(t.anchor, t.position);
+        assert_eq!(c.layers[0].expressions.len(), 3);
+        assert_eq!(c.layers[0].effects.len(), 4);
     }
 
     #[test]
