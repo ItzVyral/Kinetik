@@ -22,7 +22,7 @@ pub mod transform;
 
 pub use animatable::Animatable;
 pub use color::Color;
-pub use composition::{CompAudio, Composition, Marker, MotionBlur};
+pub use composition::{CompAudio, Composition, HitKind, HitTrack, Marker, MotionBlur};
 pub use ease::{Ease, EasingFn, SpringParams};
 pub use effect::{BlurDimensions, EchoOperator, Effect};
 pub use format::{FormatError, from_ron_str, to_ron_string};

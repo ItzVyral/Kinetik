@@ -111,6 +111,69 @@ pub struct Composition {
     pub layers: Vec<Layer>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub markers: Vec<Marker>,
+    /// Pistes de frappes de la musique (`docs/engine/frappes-et-pistes.md` §3).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hits: Vec<HitTrack>,
+}
+
+/// Type de frappe détectée dans la musique.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum HitKind {
+    Kick,
+    Snare,
+    Hat,
+    Bass,
+    Voice,
+}
+
+impl HitKind {
+    pub const ALL: [HitKind; 5] = [
+        HitKind::Kick,
+        HitKind::Snare,
+        HitKind::Hat,
+        HitKind::Bass,
+        HitKind::Voice,
+    ];
+
+    /// Nom affiché.
+    pub fn label(self) -> &'static str {
+        match self {
+            HitKind::Kick => "Grosse caisse",
+            HitKind::Snare => "Caisse claire",
+            HitKind::Hat => "Charleston",
+            HitKind::Bass => "Basse",
+            HitKind::Voice => "Voix",
+        }
+    }
+
+    /// Nom dans les expressions (`onKick()`, `hits.kick`…).
+    pub fn key(self) -> &'static str {
+        match self {
+            HitKind::Kick => "kick",
+            HitKind::Snare => "snare",
+            HitKind::Hat => "hat",
+            HitKind::Bass => "bass",
+            HitKind::Voice => "voice",
+        }
+    }
+}
+
+/// Piste de marqueurs de frappes d'un type : instants en temps de comp (s), croissants.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HitTrack {
+    pub kind: HitKind,
+    #[serde(default)]
+    pub times: Vec<f64>,
+}
+
+impl Composition {
+    /// Instants des frappes de type `kind` (vide sans détection).
+    pub fn hit_times(&self, kind: HitKind) -> &[f64] {
+        self.hits
+            .iter()
+            .find(|h| h.kind == kind)
+            .map_or(&[], |h| h.times.as_slice())
+    }
 }
 
 impl Composition {
@@ -126,6 +189,7 @@ impl Composition {
             motion_blur: MotionBlur::default(),
             layers: Vec::new(),
             markers: Vec::new(),
+            hits: Vec::new(),
         }
     }
 
