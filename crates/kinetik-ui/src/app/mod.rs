@@ -1739,6 +1739,14 @@ impl State {
                 Err(e) => self.set_status(format!("{} : {e}", p.display())),
             },
             e if AUDIO.contains(&e) => self.attach_music_path(p),
+            // Image numérotée suivie de ses voisines : toute la séquence (comme AE).
+            "png" | "jpg" | "jpeg" | "webp" | "tif" | "tiff" | "exr" | "bmp"
+                if kinetik_render::footage::sequence_pattern(p).is_some() =>
+            {
+                if let Some(pattern) = kinetik_render::footage::sequence_pattern(p) {
+                    self.import_path(&pattern);
+                }
+            }
             _ => match kinetik_render::footage::probe(p) {
                 Ok(info) => {
                     let media = edit::MediaFacts {
