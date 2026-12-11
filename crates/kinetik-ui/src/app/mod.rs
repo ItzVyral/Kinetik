@@ -1033,6 +1033,7 @@ fn menus(ui: &mut egui::Ui, s: &mut State, dock: &mut DockState<Tab>) {
                 Action::PulseBass,
                 Action::BeatShake,
                 Action::DetectHits,
+                Action::AutoMontage,
             ] {
                 menu_item(ui, s, a);
             }
@@ -1892,6 +1893,7 @@ impl State {
                 });
             }
             Action::DetectHits => hits::start(self),
+            Action::AutoMontage => library::auto_montage(self),
             Action::BeatShake => {
                 if self.doc.comp().is_some_and(|c| c.tempo.is_none()) {
                     self.set_status(

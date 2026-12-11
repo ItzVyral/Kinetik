@@ -126,16 +126,55 @@ fn import(s: &mut State) {
     }
 }
 
+/// Montage automatique des clips vidéo de la bibliothèque sur la musique de la comp active.
+pub fn auto_montage(s: &mut State) {
+    let ids: Vec<String> = clips(s)
+        .into_iter()
+        .filter(|c| c.2.is_some())
+        .map(|c| c.0)
+        .collect();
+    let comp_id = s.doc.comp_id.clone();
+    let without_hits = s.doc.comp().is_some_and(|c| c.hits.is_empty());
+    let mut made = None;
+    s.doc.edit_project("Montage auto", |p| {
+        made = crate::montage::auto_montage(p, &comp_id, &ids);
+    });
+    if let Some(id) = made {
+        s.open_comp(&id);
+        s.set_status(if without_hits {
+            "Montage auto prêt (plans de 4 temps : détectez les frappes pour qu'il suive l'énergie)"
+        } else {
+            "Montage auto prêt : coupes sur les temps, sur la grosse caisse quand ça s'emballe"
+        });
+    }
+}
+
 /// Panneau Bibliothèque.
 pub fn panel(ui: &mut egui::Ui, s: &mut State) {
     s.library.hovered = ui.rect_contains_pointer(ui.max_rect());
+    let list = clips(s);
     ui.horizontal(|ui| {
         ui.label(RichText::new("Bibliothèque").strong());
         if ui.button("Importer…").clicked() {
             import(s);
         }
+        let videos = list.iter().filter(|c| c.2.is_some()).count();
+        let music = s
+            .doc
+            .comp()
+            .is_some_and(|c| c.audio.is_some() && c.tempo.is_some());
+        if ui
+            .add_enabled(videos > 0 && music, egui::Button::new("Montage auto"))
+            .on_hover_text(
+                "Monte les clips de la bibliothèque sur la musique : coupes sur les temps, plus \
+                 rapides quand la musique s'emballe (frappes détectées), dans une nouvelle comp",
+            )
+            .on_disabled_hover_text("Il faut des clips vidéo et une musique avec son tempo")
+            .clicked()
+        {
+            auto_montage(s);
+        }
     });
-    let list = clips(s);
     if list.is_empty() {
         ui.label(
             RichText::new(
