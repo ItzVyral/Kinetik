@@ -11,8 +11,8 @@ use crate::project::{Plane, Projected, Projection, depth_order};
 use crate::text::{TextCtx, draw_text};
 use kinetik_anim::{active_camera, evaluate_transform, world_matrices, world_matrices_with};
 use kinetik_core::{
-    BlendMode, BlurDimensions, Color, Composition, EchoOperator, Effect, FillRule, Gradient, Layer,
-    LayerKind, LineJoin, Mask, MaskMode, MatteMode, Project, Tempo,
+    BlendMode, BlurDimensions, Color, Composition, EchoOperator, Effect, FillRule, FrameBlend,
+    Gradient, Layer, LayerKind, LineJoin, Mask, MaskMode, MatteMode, Project, Tempo,
 };
 use kinetik_shapes::{Brush, DrawOp, PaintStyle, affine_from_mat4, evaluate_shape};
 use kinetik_text::FontDb;
@@ -1780,12 +1780,39 @@ fn draw_layer(
         LayerKind::Footage(asset) => {
             // Image en pixels du média, coin haut gauche à l'origine du calque (comme AE).
             let media_t = kinetik_anim::content_time(layer, local_t, tempo);
-            if let Some(image) = ctx.footage.and_then(|f| f.frame(asset, media_t)) {
+            // Fusion d'images : seulement si le média défile à une autre vitesse que la comp
+            // (06 §5).
+            let mode = layer.switches.frame_blend;
+            let mode = if mode != FrameBlend::Off
+                && (media_speed(layer, local_t, tempo) - 1.0).abs() >= 0.01
+            {
+                mode
+            } else {
+                FrameBlend::Off
+            };
+            if let Some(image) = ctx
+                .footage
+                .and_then(|f| f.frame_blended(asset, media_t, mode))
+            {
                 scene.draw_image(&image, affine);
             }
         }
         _ => {}
     }
+}
+
+/// Vitesse du média d'un calque par rapport à la comp (1 : vitesse normale), d'après son
+/// étirement et son remappage temporel au temps de calque `local_t`.
+fn media_speed(layer: &Layer, local_t: f64, tempo: Option<&Tempo>) -> f64 {
+    const H: f64 = 1e-3;
+    let d = kinetik_anim::content_time(layer, local_t + H, tempo)
+        - kinetik_anim::content_time(layer, local_t - H, tempo);
+    let stretch = if layer.stretch.abs() < 1e-9 {
+        100.0
+    } else {
+        layer.stretch
+    };
+    (d / (2.0 * H) * 100.0 / stretch).abs()
 }
 
 /// Boîte englobante d'un calque à l'instant de comp `t`, dans le repère **du calque** (avant son

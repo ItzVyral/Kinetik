@@ -11,6 +11,8 @@
 //! ([`crate::Renderer::fork`]) : des fils qui rendent des images voisines dans le désordre ne
 //! relancent pas le décodeur.
 
+use crate::interp::{self, Flow, Gray};
+use kinetik_core::FrameBlend;
 use std::collections::{HashMap, VecDeque};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -20,6 +22,12 @@ use vello::peniko::{Blob, ImageAlphaType, ImageData, ImageFormat};
 
 /// Images décodées gardées en mémoire, tous médias confondus (8 Mo par image 1080p).
 const CACHE_FRAMES: usize = 48;
+/// Images réduites, paires de flux et images fusionnées gardées (fusion d'images).
+const CACHE_GRAYS: usize = 24;
+const CACHE_FLOWS: usize = 8;
+const CACHE_BLENDS: usize = 8;
+/// Un dessin de l'anime est tenu au plus ce nombre d'images (au-delà : plan fixe).
+const MAX_HOLD: u64 = 4;
 /// Décodeurs ouverts au plus (les plus anciens sont fermés).
 const MAX_DECODERS: usize = 6;
 /// Au-delà de cet écart (images), on relance ffmpeg plutôt que de lire la suite.
@@ -31,6 +39,13 @@ const REWIND: u64 = 4;
 pub(crate) trait FootageSource {
     /// Image du média `asset` au temps de calque `t` (s).
     fn frame(&self, asset: &str, t: f64) -> Option<ImageData>;
+
+    /// Image du média `asset` au temps `t`, fusionnée entre ses voisines selon `mode`
+    /// (`06-motion-blur-rendu.md` §5).
+    fn frame_blended(&self, asset: &str, t: f64, mode: FrameBlend) -> Option<ImageData> {
+        let _ = mode;
+        self.frame(asset, t)
+    }
 }
 
 /// Caractéristiques d'un média.
@@ -182,6 +197,24 @@ impl Drop for Decoder {
     }
 }
 
+/// Paire de flux (aller, retour) entre deux images d'un média.
+type FlowPair = Arc<(Flow, Flow)>;
+
+/// Caches de la fusion d'images (calculs faits hors du verrou du décodeur).
+#[derive(Default)]
+struct BlendCache {
+    grays: VecDeque<(PathBuf, u64, Arc<Gray>)>,
+    flows: VecDeque<(PathBuf, u64, u64, FlowPair)>,
+    blends: VecDeque<(PathBuf, i64, FrameBlend, ImageData)>,
+}
+
+fn push_capped<T>(q: &mut VecDeque<T>, item: T, cap: usize) {
+    q.push_back(item);
+    while q.len() > cap {
+        q.pop_front();
+    }
+}
+
 #[derive(Default)]
 struct Store {
     info: HashMap<PathBuf, Result<MediaInfo, String>>,
@@ -302,6 +335,7 @@ impl Store {
 #[derive(Clone, Default)]
 pub struct FootageStore {
     inner: Arc<Mutex<Store>>,
+    blend: Arc<Mutex<BlendCache>>,
 }
 
 impl std::fmt::Debug for FootageStore {
@@ -318,6 +352,118 @@ impl FootageStore {
     /// Image du média `path` au temps `t` (s).
     pub fn frame(&self, path: &Path, t: f64) -> Option<ImageData> {
         self.inner.lock().ok()?.frame(path, t)
+    }
+
+    /// Image `n` du média (`fps` sa cadence).
+    fn frame_n(&self, path: &Path, n: u64, fps: f64) -> Option<ImageData> {
+        self.frame(path, (n as f64 + 0.5) / fps)
+    }
+
+    /// Image réduite en niveaux de gris de l'image `n`.
+    fn gray(&self, path: &Path, n: u64, fps: f64) -> Option<Arc<Gray>> {
+        if let Some(g) = self
+            .blend
+            .lock()
+            .ok()?
+            .grays
+            .iter()
+            .rev()
+            .find_map(|(p, k, g)| (*k == n && p == path).then(|| g.clone()))
+        {
+            return Some(g);
+        }
+        let g = Arc::new(Gray::from_image(&self.frame_n(path, n, fps)?));
+        push_capped(
+            &mut self.blend.lock().ok()?.grays,
+            (path.to_owned(), n, g.clone()),
+            CACHE_GRAYS,
+        );
+        Some(g)
+    }
+
+    /// Flux aller et retour entre les images `a` et `b`.
+    fn flows(&self, path: &Path, a: u64, b: u64, fps: f64) -> Option<FlowPair> {
+        if let Some(f) = self
+            .blend
+            .lock()
+            .ok()?
+            .flows
+            .iter()
+            .rev()
+            .find_map(|(p, x, y, f)| (*x == a && *y == b && p == path).then(|| f.clone()))
+        {
+            return Some(f);
+        }
+        let (ga, gb) = (self.gray(path, a, fps)?, self.gray(path, b, fps)?);
+        let f = Arc::new((interp::flow(&ga, &gb), interp::flow(&gb, &ga)));
+        push_capped(
+            &mut self.blend.lock().ok()?.flows,
+            (path.to_owned(), a, b, f.clone()),
+            CACHE_FLOWS,
+        );
+        Some(f)
+    }
+
+    /// Image du média `path` au temps `t`, fusionnée entre les deux **dessins** qui
+    /// l'encadrent selon `mode` (`06-motion-blur-rendu.md` §5) : les images tenues de l'anime
+    /// comptent pour un seul dessin, `α` est la position de `t` dans la plage du dessin.
+    pub fn frame_blended(&self, path: &Path, t: f64, mode: FrameBlend) -> Option<ImageData> {
+        let info = self.info(path)?;
+        let (Some(fps), true) = (info.fps, mode != FrameBlend::Off) else {
+            return self.frame(path, t);
+        };
+        let x = (t * fps).max(0.0);
+        let n = info.frame_index(t);
+        let last = info.frames.map_or(u64::MAX, |c| c.saturating_sub(1));
+        let same = |a: u64, b: u64| -> Option<bool> {
+            Some(interp::same_drawing(
+                &*self.gray(path, a, fps)?,
+                &*self.gray(path, b, fps)?,
+            ))
+        };
+        // Plage du dessin affiché : [k0, k1[, k1 = premier dessin suivant.
+        let mut k0 = n;
+        while k0 > 0 && n - k0 < MAX_HOLD && same(k0 - 1, n)? {
+            k0 -= 1;
+        }
+        let mut k1 = n + 1;
+        while k1 <= last && k1 - n < MAX_HOLD && same(k1, n)? {
+            k1 += 1;
+        }
+        if k1 > last || k1 - n >= MAX_HOLD {
+            return self.frame_n(path, n, fps);
+        }
+        let alpha = ((x - k0 as f64) / (k1 - k0) as f64).clamp(0.0, 1.0) as f32;
+        if alpha < 1e-3 {
+            return self.frame_n(path, k0, fps);
+        }
+        let key = (x * 1000.0).round() as i64;
+        if let Some(img) = self
+            .blend
+            .lock()
+            .ok()?
+            .blends
+            .iter()
+            .rev()
+            .find_map(|(p, k, m, i)| (*k == key && *m == mode && p == path).then(|| i.clone()))
+        {
+            return Some(img);
+        }
+        let (a, b) = (self.frame_n(path, k0, fps)?, self.frame_n(path, k1, fps)?);
+        let img = match mode {
+            FrameBlend::Mix => interp::mix(&a, &b, alpha),
+            _ => {
+                let f = self.flows(path, k0, k1, fps)?;
+                let (ga, gb) = (self.gray(path, k0, fps)?, self.gray(path, k1, fps)?);
+                interp::interpolate(&a, &b, (&ga, &gb), &f.0, &f.1, alpha)
+            }
+        }?;
+        push_capped(
+            &mut self.blend.lock().ok()?.blends,
+            (path.to_owned(), key, mode, img.clone()),
+            CACHE_BLENDS,
+        );
+        Some(img)
     }
 
     /// Caractéristiques du média `path`.
@@ -355,6 +501,10 @@ impl ProjectFootage<'_> {
 impl FootageSource for ProjectFootage<'_> {
     fn frame(&self, asset: &str, t: f64) -> Option<ImageData> {
         self.store.frame(&self.path(asset)?, t)
+    }
+
+    fn frame_blended(&self, asset: &str, t: f64, mode: FrameBlend) -> Option<ImageData> {
+        self.store.frame_blended(&self.path(asset)?, t, mode)
     }
 }
 
