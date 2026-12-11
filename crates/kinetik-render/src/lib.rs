@@ -12,6 +12,7 @@ pub mod image;
 pub mod interp;
 mod offscreen;
 pub mod parallel;
+pub mod particles;
 mod project;
 pub mod scene;
 mod text;
