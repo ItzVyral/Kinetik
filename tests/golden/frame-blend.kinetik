@@ -1,0 +1,37 @@
+(
+  version: 1,
+  assets: {
+    "pan": (path: "media/pan.mkv", size: (160, 90)),
+  },
+  comps: {
+    "main": (
+      name: "Fusion d'images d'un panoramique animé « en 2 », ralenti ×0,25 : aucune, mélange, mouvement des pixels",
+      size: (160, 270),
+      fps: (30, 1),
+      duration: 2.0,
+      bg: "#101014",
+      layers: [
+        (
+          name: "mouvement des pixels",
+          kind: Footage("pan"),
+          time_remap: Animated([(t: 0.0, v: 0.0), (t: 2.0, v: 0.5)]),
+          switches: (frame_blend: PixelMotion),
+          transform: (anchor: (0.0, 0.0), position: (0.0, 180.0)),
+        ),
+        (
+          name: "mélange",
+          kind: Footage("pan"),
+          time_remap: Animated([(t: 0.0, v: 0.0), (t: 2.0, v: 0.5)]),
+          switches: (frame_blend: Mix),
+          transform: (anchor: (0.0, 0.0), position: (0.0, 90.0)),
+        ),
+        (
+          name: "aucune",
+          kind: Footage("pan"),
+          time_remap: Animated([(t: 0.0, v: 0.0), (t: 2.0, v: 0.5)]),
+          transform: (anchor: (0.0, 0.0), position: (0.0, 0.0)),
+        ),
+      ],
+    ),
+  },
+)

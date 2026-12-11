@@ -419,3 +419,12 @@ fn adjustment_layer_without_effects_is_neutral() {
 fn time_remap() {
     golden("time-remap", "tests/golden/time-remap.kinetik", 0.6);
 }
+
+/// Fusion d'images (06 §5) d'un panoramique animé « en 2 » (un dessin pour deux images à
+/// 12 i/s) ralenti ×0,25 : à 1 s, le média est à 0,25 s, au milieu de deux dessins. En haut
+/// sans fusion (dessin tenu), au milieu le mélange (deux images en fondu), en bas le mouvement
+/// des pixels (image intermédiaire nette).
+#[test]
+fn frame_blend() {
+    golden("frame-blend", "tests/golden/frame-blend.kinetik", 1.0);
+}
