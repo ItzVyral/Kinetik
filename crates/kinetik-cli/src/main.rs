@@ -107,6 +107,26 @@ enum Cmd {
         #[arg(long)]
         duration: Option<f64>,
     },
+    /// Sépare une musique en pistes (batterie, basse, voix, autre), en WAV flottants.
+    Stems {
+        audio: PathBuf,
+        /// Dossier de sortie.
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+    /// Frappes d'une musique (grosse caisse, caisse claire, charleston, basse, voix).
+    Hits {
+        audio: PathBuf,
+        /// Fichier RON des pistes de frappes (liste de `HitTrack`), en temps de comp.
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        /// Instant du fichier (s) qui correspond au temps 0 de la comp.
+        #[arg(long, default_value_t = 0.0)]
+        offset: f64,
+        /// Écrit aussi les pistes séparées dans ce dossier.
+        #[arg(long)]
+        stems: Option<PathBuf>,
+    },
     /// Liste les formats prédéfinis d'export.
     Presets,
     /// Affiche les compositions d'un projet.
@@ -584,6 +604,69 @@ fn segment(
     Ok(())
 }
 
+/// Décode et sépare `audio` (pistes de [`kinetik_audio::stems`]).
+fn separate(audio: &Path) -> Result<kinetik_audio::stems::Stems> {
+    eprintln!("décodage de {}", audio.display());
+    let clip = kinetik_audio::decode_file(audio).map_err(|e| e.to_string())?;
+    eprintln!("séparation des pistes");
+    Ok(kinetik_audio::stems::separate(
+        &clip.channels,
+        clip.sample_rate,
+    ))
+}
+
+fn write_stems(stems: &kinetik_audio::stems::Stems, dir: &Path) -> Result<()> {
+    for (name, sig) in stems.named() {
+        let path = dir.join(format!("{name}.wav"));
+        kinetik_audio::stems::write_wav(&path, sig, stems.sample_rate)
+            .map_err(|e| format!("{} : {e}", path.display()))?;
+        eprintln!("{}", path.display());
+    }
+    Ok(())
+}
+
+fn hits(audio: &Path, output: Option<&Path>, offset: f64, stems_dir: Option<&Path>) -> Result<()> {
+    let clock = Instant::now();
+    let stems = separate(audio)?;
+    if let Some(dir) = stems_dir {
+        write_stems(&stems, dir)?;
+    }
+    eprintln!("détection des frappes");
+    let h = kinetik_audio::hits::detect(&stems);
+    let tracks: Vec<kinetik_core::HitTrack> = [
+        (kinetik_core::HitKind::Kick, &h.kick),
+        (kinetik_core::HitKind::Snare, &h.snare),
+        (kinetik_core::HitKind::Hat, &h.hat),
+        (kinetik_core::HitKind::Bass, &h.bass),
+        (kinetik_core::HitKind::Voice, &h.voice),
+    ]
+    .into_iter()
+    .map(|(kind, times)| kinetik_core::HitTrack {
+        kind,
+        times: times
+            .iter()
+            .map(|t| ((t - offset) * 1e4).round() / 1e4)
+            .filter(|t| *t >= 0.0)
+            .collect(),
+    })
+    .collect();
+    for t in &tracks {
+        let first: Vec<String> = t.times.iter().take(6).map(|v| format!("{v:.3}")).collect();
+        println!(
+            "{:<14} {:>5} frappes  {}…",
+            t.kind.label(),
+            t.times.len(),
+            first.join(" ")
+        );
+    }
+    if let Some(out) = output {
+        let text = ron::ser::to_string(&tracks).map_err(|e| e.to_string())?;
+        std::fs::write(out, text).map_err(|e| format!("{} : {e}", out.display()))?;
+    }
+    eprintln!("en {:.1} s", clock.elapsed().as_secs_f64());
+    Ok(())
+}
+
 fn roto(
     video: &Path,
     strokes: &Path,
@@ -871,6 +954,13 @@ fn main() -> ExitCode {
             frame,
             threads,
         } => segment(video, output, *start, *duration, *frame, *threads),
+        Cmd::Stems { audio, output } => separate(audio).and_then(|s| write_stems(&s, output)),
+        Cmd::Hits {
+            audio,
+            output,
+            offset,
+            stems,
+        } => hits(audio, output.as_deref(), *offset, stems.as_deref()),
         Cmd::Roto {
             video,
             strokes,
