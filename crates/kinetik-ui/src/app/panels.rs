@@ -716,6 +716,72 @@ pub fn history(ui: &mut egui::Ui, s: &mut State) {
     }
 }
 
+/// Carte de tempo : changements de BPM (mesure.temps où il commence, BPM), ajout au temps
+/// courant, suppression. Les temps posés en beats (calques, marqueurs) suivent la carte.
+fn tempo_map(ui: &mut egui::Ui, t: &mut kinetik_core::Tempo, now: f64) {
+    ui.separator();
+    ui.label(RichText::new("Carte de tempo (tempo variable)").strong());
+    let mut list = t.changes.as_slice().to_vec();
+    let mut changed = false;
+    let mut remove = None;
+    if list.is_empty() {
+        ui.label(
+            RichText::new(
+                "Tempo constant. Ajoutez un changement là où la musique accélère ou ralentit.",
+            )
+            .small()
+            .color(Color32::GRAY),
+        );
+    }
+    for (k, ch) in list.iter_mut().enumerate() {
+        ui.horizontal(|ui| {
+            let (bar, beat) = t.bar_and_beat(ch.beat);
+            ui.label(format!("mesure {}.{}", bar + 1, beat.floor() as i64 + 1));
+            changed |= ui
+                .add(
+                    egui::DragValue::new(&mut ch.beat)
+                        .range(0.25..=100_000.0)
+                        .speed(0.25)
+                        .prefix("temps ")
+                        .max_decimals(2),
+                )
+                .changed();
+            changed |= ui
+                .add(
+                    egui::DragValue::new(&mut ch.bpm)
+                        .range(20.0..=400.0)
+                        .speed(0.01)
+                        .suffix(" BPM")
+                        .max_decimals(2),
+                )
+                .changed();
+            if ui.small_button("✖").on_hover_text("Retirer").clicked() {
+                remove = Some(k);
+            }
+        });
+    }
+    if let Some(k) = remove {
+        list.remove(k);
+        changed = true;
+    }
+    let full = list.len() >= kinetik_core::MAX_TEMPO_CHANGES;
+    if ui
+        .add_enabled(!full, egui::Button::new("+ Changement au temps courant"))
+        .on_hover_text("Nouveau tempo à partir du temps le plus proche de la tête de lecture")
+        .clicked()
+    {
+        let beat = t.secs_to_beats(now).round().max(1.0);
+        list.push(kinetik_core::TempoChange {
+            beat,
+            bpm: t.bpm_at_beat(beat),
+        });
+        changed = true;
+    }
+    if changed {
+        t.changes = kinetik_core::TempoChanges::from_slice(&list);
+    }
+}
+
 /// Fenêtres flottantes : réglages de la comp.
 pub fn windows(ctx: &egui::Context, s: &mut State) {
     if !s.comp_settings {
@@ -726,6 +792,7 @@ pub fn windows(ctx: &egui::Context, s: &mut State) {
     };
     let mut open = true;
     let mut c = comp.clone();
+    let now = s.time;
     let assets: Vec<String> = s.doc.project.assets.keys().cloned().collect();
     let mut detect = false;
     egui::Window::new("Réglages de la composition")
@@ -857,6 +924,9 @@ pub fn windows(ctx: &egui::Context, s: &mut State) {
             });
             if c.audio.is_some() && ui.button("Détecter le tempo de la musique").clicked() {
                 detect = true;
+            }
+            if let Some(t) = c.tempo.as_mut() {
+                tempo_map(ui, t, now);
             }
         });
     if c != comp {

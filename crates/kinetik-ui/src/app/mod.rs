@@ -1119,7 +1119,7 @@ fn status_bar(ui: &mut egui::Ui, s: &mut State) {
             ui.monospace(format!(
                 "mesure {}  ·  {:.2} BPM",
                 crate::ruler::bar_beat_label(s.time, &tempo),
-                tempo.bpm
+                tempo.bpm_at_beat(tempo.secs_to_beats(s.time))
             ));
         }
         ui.separator();

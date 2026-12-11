@@ -48,7 +48,15 @@ pub fn ticks(
     let mut out = Vec::new();
     match tempo {
         Some(tempo) => {
-            let beat = tempo.beat_duration();
+            // Densité selon le temps le plus rapide de la carte (graduations jamais trop
+            // serrées), position en beats (la carte de tempo est suivie).
+            let fastest = tempo
+                .changes
+                .as_slice()
+                .iter()
+                .map(|c| c.bpm)
+                .fold(tempo.bpm, f64::max);
+            let beat = 60.0 / fastest.max(1e-6);
             let per_bar = u32::from(tempo.beats_per_bar.max(1));
             // Pas d'étiquette : 1, 2, 4, 8… mesures selon le zoom.
             let bar_px = beat * f64::from(per_bar) * px_per_sec;
@@ -64,16 +72,17 @@ pub fn ticks(
             } else {
                 0
             };
+            // Pas en beats.
             let step = if sub > 0 {
-                beat / f64::from(sub)
+                1.0 / f64::from(sub)
             } else {
-                beat * f64::from(per_bar)
+                f64::from(per_bar)
             };
             let units_per_bar = if sub > 0 { per_bar * sub } else { 1 };
-            let first = ((t0 - tempo.offset) / step).floor() as i64;
-            let last = ((t1 - tempo.offset) / step).ceil() as i64;
+            let first = (tempo.secs_to_beats(t0) / step).floor() as i64;
+            let last = (tempo.secs_to_beats(t1) / step).ceil() as i64;
             for n in first..=last {
-                let t = tempo.offset + n as f64 * step;
+                let t = tempo.beats_to_secs(n as f64 * step);
                 let in_bar = n.rem_euclid(i64::from(units_per_bar)) as u32;
                 let bar = n.div_euclid(i64::from(units_per_bar));
                 let level = if in_bar == 0 {
