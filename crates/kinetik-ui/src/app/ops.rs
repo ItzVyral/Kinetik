@@ -230,6 +230,82 @@ impl State {
         });
     }
 
+    /// Déplie les calques `sel` dans la timeline (sans filtre de propriétés) et choisit leur
+    /// remappage temporel pour l'éditeur de graphe.
+    fn reveal_time_remap(&mut self, sel: &[usize]) {
+        let ids: Vec<_> = self
+            .doc
+            .comp()
+            .map(|c| sel.iter().filter_map(|&i| c.layers.get(i)?.id).collect())
+            .unwrap_or_default();
+        for id in ids {
+            self.timeline.filter.remove(&id);
+            self.timeline.expanded.insert(id);
+        }
+        // La courbe du remappage s'affiche dans l'éditeur de graphe.
+        if let Some(&i) = sel.first() {
+            self.doc.selection.prop = Some((i, props::PropId::TimeRemap));
+        }
+    }
+
+    /// Ctrl+Alt+T : active ou retire le remappage temporel des métrages et précomps
+    /// sélectionnés.
+    pub fn toggle_time_remap(&mut self) {
+        let sel: Vec<usize> = self.doc.selection.layers.iter().copied().collect();
+        let mut on = 0;
+        let mut off = 0;
+        self.doc.edit("Remappage temporel", |c| {
+            let tempo = c.tempo;
+            let dur = c.duration;
+            for &i in &sel {
+                if let Some(l) = c.layers.get_mut(i) {
+                    let had = l.time_remap.is_some();
+                    if edit::toggle_time_remap(l, tempo.as_ref(), dur) {
+                        on += 1;
+                    } else if had {
+                        off += 1;
+                    }
+                }
+            }
+        });
+        if on > 0 {
+            self.reveal_time_remap(&sel);
+            self.set_status(
+                "Remappage temporel activé : déplacez ses keyframes pour changer la vitesse",
+            );
+        } else if off == 0 {
+            self.set_status("Le remappage temporel s'applique aux métrages et aux précomps");
+        }
+    }
+
+    /// Rampe de vitesse (ralenti puis frappe) sur le temps le plus proche de la tête de
+    /// lecture, pour les métrages et précomps sélectionnés.
+    pub fn velocity_ramp(&mut self) {
+        let sel: Vec<usize> = self.doc.selection.layers.iter().copied().collect();
+        let t = self.time;
+        let mut done = 0;
+        self.doc.edit("Rampe de vitesse", |c| {
+            let tempo = c
+                .tempo
+                .unwrap_or_else(|| kinetik_core::Tempo::new(120.0, 0.0, 4));
+            let beat = tempo.beats_to_secs(tempo.secs_to_beats(t).round());
+            let dur = c.duration;
+            for &i in &sel {
+                if let Some(l) = c.layers.get_mut(i)
+                    && edit::velocity_ramp(l, beat, &tempo, dur)
+                {
+                    done += 1;
+                }
+            }
+        });
+        if done > 0 {
+            self.reveal_time_remap(&sel);
+            self.set_status("Rampe de vitesse posée sur le temps");
+        } else {
+            self.set_status("Sélectionnez un métrage ou une précomp");
+        }
+    }
+
     /// Supprime l'animation (keyframes) d'une propriété : valeur au temps courant gardée.
     pub fn remove_animation(&mut self, i: usize, id: &props::PropId) {
         let t = self.time;

@@ -578,7 +578,8 @@ impl std::fmt::Debug for State {
 
 /// Capture de contrôle (`KINETIK_SCREENSHOT=fichier.png`) : importe les fichiers de
 /// `KINETIK_SCREENSHOT_IMPORT` (comme un glisser-déposer), exécute les actions de
-/// `KINETIK_SCREENSHOT_ACTIONS` (noms séparés par des virgules), écrit la fenêtre après
+/// `KINETIK_SCREENSHOT_ACTIONS` (noms séparés par des virgules, après avoir placé la tête de
+/// lecture à `KINETIK_SCREENSHOT_TIME` s), écrit la fenêtre après
 /// `KINETIK_SCREENSHOT_FRAMES` images (40 par défaut), affiche la cadence de lecture et quitte.
 #[derive(Debug)]
 struct Screenshot {
@@ -623,6 +624,13 @@ impl Screenshot {
                 for p in std::env::split_paths(&list) {
                     s.import_path(&p);
                 }
+            }
+            // Tête de lecture placée avant les actions (`KINETIK_SCREENSHOT_TIME`, s).
+            if let Some(t) = std::env::var("KINETIK_SCREENSHOT_TIME")
+                .ok()
+                .and_then(|t| t.parse::<f64>().ok())
+            {
+                s.time = t;
             }
             for a in self.actions.drain(..) {
                 s.run(a, ctx);
@@ -972,6 +980,11 @@ fn menus(ui: &mut egui::Ui, s: &mut State, dock: &mut DockState<Tab>) {
                     Action::ToggleMotionBlur,
                     Action::Toggle3D,
                 ] {
+                    menu_item(ui, s, a);
+                }
+            });
+            ui.menu_button("Temps", |ui| {
+                for a in [Action::TimeRemap, Action::VelocityRamp] {
                     menu_item(ui, s, a);
                 }
             });
@@ -1974,6 +1987,8 @@ impl State {
                 self.toggle_switch("Flou de mouvement", |s| &mut s.motion_blur);
             }
             Action::Toggle3D => self.toggle_switch("Calque 3D", |s| &mut s.three_d),
+            Action::TimeRemap => self.toggle_time_remap(),
+            Action::VelocityRamp => self.velocity_ramp(),
             Action::HoldKeys => self.toggle_hold(),
             Action::LinearKeys => self.linear_keys(),
             Action::SequenceBeats => self.sequence_on_beats(1.0),
