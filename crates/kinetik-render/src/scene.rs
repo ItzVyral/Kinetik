@@ -538,20 +538,9 @@ fn adjustment_layer(
     };
     let sigma = blur_sigma(layer, local_t, tempo, scale);
     let (passes, _) = pixel_passes(layer, local_t, tempo, scale);
-    let glow = layer.effects.iter().find_map(|fx| match fx {
-        Effect::Glow {
-            threshold,
-            radius,
-            intensity,
-        } => Some((
-            (kinetik_anim::value_at(threshold, local_t, tempo) / 100.0).clamp(0.0, 1.0),
-            kinetik_anim::value_at(radius, local_t, tempo).max(0.0) / 2.0 * scale,
-            kinetik_anim::value_at(intensity, local_t, tempo).max(0.0),
-        )),
-        _ => None,
-    });
+    let glows = glow_layers(layer, local_t, tempo, scale);
     let blurred = sigma.0 > 0.05 || sigma.1 > 0.05;
-    if opacity <= 0.0 || (!blurred && passes.is_empty() && glow.is_none()) {
+    if opacity <= 0.0 || (!blurred && passes.is_empty() && glows.is_empty()) {
         draw_layers(cx, &entries[k + 1..], None, scene, ctx);
         return;
     }
@@ -628,21 +617,21 @@ fn adjustment_layer(
             scene.draw_image(&processed.image, at);
             ctx.offscreen.push(processed);
         }
-        if let Some((threshold, gs, intensity)) = glow {
+        for g in &glows {
             let light = Offscreen {
                 scene: backdrop(ctx),
                 x: x0 as i32,
                 y: y0 as i32,
                 width,
                 height,
-                sigma: (gs, gs),
+                sigma: (g.sigma, g.sigma),
                 image: Offscreen::placeholder(width, height),
                 paint: None,
                 luma: None,
                 blend: None,
-                passes: vec![Pass::Threshold(threshold as f32)],
+                passes: g.passes(),
             };
-            let mut left = intensity;
+            let mut left = g.weight;
             while left > 1e-3 {
                 let a = left.min(1.0);
                 scene.push_layer(compose(Compose::Plus), a as f32, cx.base, &cx.bounds);
@@ -1124,6 +1113,77 @@ fn content_effects(
     }
 }
 
+/// Une lueur : zones plus claires que `threshold` (0–1), floutées de `sigma` px, ajoutées
+/// avec `weight` ; `tint` : (couleur sRGB, quantité).
+#[derive(Debug, Clone, Copy)]
+struct GlowLayer {
+    threshold: f64,
+    sigma: f64,
+    weight: f64,
+    tint: Option<([f32; 3], f32)>,
+}
+
+impl GlowLayer {
+    fn passes(&self) -> Vec<Pass> {
+        let mut p = vec![Pass::Threshold(self.threshold as f32)];
+        if let Some((color, amount)) = self.tint {
+            p.push(Pass::Tint {
+                black: [0.0; 3],
+                white: color,
+                amount,
+            });
+        }
+        p
+    }
+}
+
+/// Lueurs d'un calque : Glow (une) et Deep Glow (six rayons doublés, 06 §6).
+fn glow_layers(layer: &Layer, t: f64, tempo: Option<&Tempo>, scale: f64) -> Vec<GlowLayer> {
+    let v = |p: &kinetik_core::Property<f64>| kinetik_anim::value_at(p, t, tempo);
+    let mut out = Vec::new();
+    for e in &layer.effects {
+        match e {
+            Effect::Glow {
+                threshold,
+                radius,
+                intensity,
+            } => out.push(GlowLayer {
+                threshold: (v(threshold) / 100.0).clamp(0.0, 1.0),
+                sigma: v(radius).max(0.0) / 2.0 * scale,
+                weight: v(intensity).max(0.0),
+                tint: None,
+            }),
+            Effect::DeepGlow {
+                radius,
+                exposure,
+                threshold,
+                color,
+                tint,
+            } => {
+                let r = v(radius).max(0.0) * scale;
+                let gain = v(exposure).exp2();
+                let amount = (v(tint) / 100.0).clamp(0.0, 1.0) as f32;
+                let tint = (amount > 0.0).then(|| {
+                    let [cr, cg, cb, _] = kinetik_anim::value_at(color, t, tempo).to_srgb();
+                    ([cr, cg, cb], amount)
+                });
+                for k in 0..6 {
+                    out.push(GlowLayer {
+                        threshold: (v(threshold) / 100.0).clamp(0.0, 1.0),
+                        sigma: r / f64::from(1u32 << (5 - k)) / 2.0,
+                        // Les rayons larges pèsent plus : la traîne reste visible malgré
+                        // l'addition en valeurs sRGB (06 §6).
+                        weight: gain * 0.5 * f64::from(k).exp2().sqrt(),
+                        tint,
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 /// Passes GPU d'un calque (Tint, corrections colorimétriques, flou directionnel, Turbulent
 /// Displace) dans l'ordre de la pile, et la marge (px de sortie) dont elles débordent.
 fn pixel_passes(layer: &Layer, t: f64, tempo: Option<&Tempo>, scale: f64) -> (Vec<Pass>, f64) {
@@ -1191,6 +1251,25 @@ fn pixel_passes(layer: &Layer, t: f64, tempo: Option<&Tempo>, scale: f64) -> (Ve
                 saturation: v(saturation).clamp(-100.0, 100.0) as f32,
                 lightness: v(lightness).clamp(-100.0, 100.0) as f32,
             }),
+            Effect::ChromaticAberration {
+                amount,
+                angle,
+                radial,
+            } => {
+                let a = v(amount) * scale;
+                if a.abs() > 0.05 {
+                    let r = v(angle).to_radians();
+                    passes.push(Pass::RgbSplit {
+                        dir: if *radial {
+                            [a as f32, 0.0]
+                        } else {
+                            [(a * r.cos()) as f32, (a * r.sin()) as f32]
+                        },
+                        radial: *radial,
+                    });
+                    margin += a.abs();
+                }
+            }
             Effect::DirectionalBlur { direction, length } => {
                 let sigma = v(length).max(0.0) / 2.0 * scale;
                 if sigma > 0.1 {
@@ -1308,25 +1387,14 @@ fn draw_one(
         )),
         _ => None,
     });
-    let glow = layer.effects.iter().find_map(|e| match e {
-        Effect::Glow {
-            threshold,
-            radius,
-            intensity,
-        } => Some((
-            (v(threshold) / 100.0).clamp(0.0, 1.0),
-            v(radius).max(0.0) / 2.0 * scale,
-            v(intensity).max(0.0),
-        )),
-        _ => None,
-    });
+    let glows = glow_layers(layer, local_t, tempo, scale);
     let isolated = opacity < 1.0
         || layer.blend != BlendMode::Normal
         || masked
         || processed
         || has_content_effects(layer)
         || shadow.is_some()
-        || glow.is_some();
+        || !glows.is_empty();
     if isolated {
         scene.push_layer(blend_mode(layer.blend), opacity as f32, cx.base, &cx.bounds);
     }
@@ -1377,10 +1445,11 @@ fn draw_one(
     } else {
         draw_in_space(cx, layer, local_t, space, cx.base, scene, ctx);
     }
-    if let Some((threshold, sigma, intensity)) = glow {
+    for g in &glows {
         // Glow : zones claires floutées, ajoutées (Add) par-dessus ; intensité > 1 : répétée.
+        let (sigma, intensity) = (g.sigma, g.weight);
         let fx = OffscreenFx {
-            passes: vec![Pass::Threshold(threshold as f32)],
+            passes: g.passes(),
             ..OffscreenFx::default()
         };
         if let Some(off) = offscreen_layer(
@@ -1448,6 +1517,12 @@ pub enum Pass {
     Directional {
         dir: [f32; 2],
         sigma: f32,
+    },
+    /// Aberration chromatique (`06-motion-blur-rendu.md` §7) : décalage `dir` (px) du rouge,
+    /// opposé pour le bleu ; `radial` : proportionnel à la distance au centre de la zone.
+    RgbSplit {
+        dir: [f32; 2],
+        radial: bool,
     },
     /// Table de couleur par canal (niveaux, courbes, exposition, luminosité/contraste ;
     /// `09-couleur.md` §1).

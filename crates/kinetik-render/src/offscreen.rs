@@ -226,6 +226,14 @@ impl Blur {
                 ),
                 Pass::Threshold(t) => (2, 0, 0, [t, 0.0, 0.0, 0.0], [0.0; 4], [0.0; 4]),
                 Pass::Lut(_) => (5, 0, 0, [0.0; 4], [0.0; 4], [0.0; 4]),
+                Pass::RgbSplit { dir, radial } => (
+                    7,
+                    0,
+                    0,
+                    [dir[0], dir[1], if radial { 1.0 } else { 0.0 }, 0.0],
+                    [0.0; 4],
+                    [0.0; 4],
+                ),
                 Pass::HueSaturation {
                     hue,
                     saturation,

@@ -207,6 +207,22 @@ fn apply(@builtin(global_invocation_id) id: vec3<u32>) {
             }
             out = vec4<f32>(clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)), out.a);
         }
+        case 7u: {
+            // Aberration chromatique (06 §7). a.xy : décalage (px) ; a.z = 1 : radial, a.x est
+            // alors le décalage aux coins.
+            var d = p.a.xy;
+            if (p.a.z > 0.5) {
+                let half = vec2<f32>(size) / 2.0;
+                d = (x - half) / max(length(half), 1.0) * p.a.x;
+            }
+            let r = unpremul(bilinear(x - d));
+            let g = unpremul(bilinear(x));
+            let b = unpremul(bilinear(x + d));
+            let a = max(r.a, max(g.a, b.a));
+            // Canaux pondérés par leur alpha (bords transparents sans halo noir).
+            let c = vec3<f32>(r.r * r.a, g.g * g.a, b.b * b.a) / max(a, 1e-6);
+            out = vec4<f32>(c, a);
+        }
         default: {}
     }
     textureStore(dst, at, out);
