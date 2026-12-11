@@ -3,6 +3,7 @@
 //! Le format lui-même (chaînes ↔ projet) est dans `kinetik-core::format` ; cette crate ne fait
 //! que l'accès disque.
 
+pub mod media;
 pub mod svg;
 
 pub use svg::{SvgError, import_svg};
