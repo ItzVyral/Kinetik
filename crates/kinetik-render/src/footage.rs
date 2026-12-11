@@ -57,6 +57,73 @@ pub struct MediaInfo {
     pub fps: Option<f64>,
     /// Nombre d'images s'il est connu.
     pub frames: Option<u64>,
+    /// Décodeur à imposer : VP8/VP9 avec alpha (`libvpx`, le décodeur natif de ffmpeg perd la
+    /// transparence).
+    pub decoder: Option<&'static str>,
+    /// Séquence d'images (`img_%04d.png`) : numéro de la première image.
+    pub sequence_start: Option<u64>,
+}
+
+/// Cadence d'une séquence d'images (comme l'interprétation par défaut d'AE).
+pub const SEQUENCE_FPS: f64 = 24.0;
+
+/// Séquence d'images : `(dossier, préfixe, chiffres, suffixe)` d'un chemin `img_%04d.png`.
+fn sequence_parts(path: &Path) -> Option<(PathBuf, String, usize, String)> {
+    let name = path.file_name()?.to_str()?;
+    let i = name.find("%0")?;
+    let rest = &name[i + 2..];
+    let d = rest.find('d')?;
+    let digits: usize = rest[..d].parse().ok()?;
+    Some((
+        path.parent()
+            .map_or_else(|| PathBuf::from("."), Path::to_owned),
+        name[..i].to_owned(),
+        digits,
+        rest[d + 1..].to_owned(),
+    ))
+}
+
+/// Premier numéro et nombre d'images consécutives d'une séquence `img_%04d.png`.
+pub fn sequence_range(path: &Path) -> Option<(u64, u64)> {
+    let (dir, prefix, digits, suffix) = sequence_parts(path)?;
+    let mut numbers: Vec<u64> = std::fs::read_dir(&dir)
+        .ok()?
+        .flatten()
+        .filter_map(|e| {
+            let n = e.file_name();
+            let n = n.to_str()?;
+            let mid = n
+                .strip_prefix(prefix.as_str())?
+                .strip_suffix(suffix.as_str())?;
+            (mid.len() == digits && mid.bytes().all(|b| b.is_ascii_digit()))
+                .then(|| mid.parse().ok())
+                .flatten()
+        })
+        .collect();
+    numbers.sort_unstable();
+    let first = *numbers.first()?;
+    let count = numbers
+        .iter()
+        .enumerate()
+        .take_while(|(k, n)| **n == first + *k as u64)
+        .count() as u64;
+    Some((first, count))
+}
+
+/// Motif de séquence (`img_%04d.png`) d'une image numérotée (`img_0001.png`) dont au moins
+/// deux voisines suivent, sinon `None`.
+pub fn sequence_pattern(image: &Path) -> Option<PathBuf> {
+    let stem = image.file_stem()?.to_str()?;
+    let ext = image.extension()?.to_str()?;
+    let digits = stem.bytes().rev().take_while(u8::is_ascii_digit).count();
+    if digits == 0 {
+        return None;
+    }
+    let prefix = &stem[..stem.len() - digits];
+    let pattern = image.with_file_name(format!("{prefix}%0{digits}d.{ext}"));
+    sequence_range(&pattern)
+        .filter(|(_, n)| *n >= 3)
+        .map(|_| pattern)
 }
 
 impl MediaInfo {
@@ -74,6 +141,19 @@ impl MediaInfo {
 
 /// Lit `ffprobe` : taille, cadence et nombre d'images du premier flux vidéo.
 pub fn probe(path: &Path) -> Result<MediaInfo, String> {
+    // Séquence d'images : taille lue sur la première, cadence de [`SEQUENCE_FPS`].
+    if let Some((first, count)) = sequence_range(path) {
+        let (dir, prefix, digits, suffix) = sequence_parts(path)
+            .ok_or_else(|| format!("{} : séquence illisible", path.display()))?;
+        let image = dir.join(format!("{prefix}{first:0digits$}{suffix}"));
+        let still = probe(&image)?;
+        return Ok(MediaInfo {
+            fps: Some(SEQUENCE_FPS),
+            frames: Some(count),
+            sequence_start: Some(first),
+            ..still
+        });
+    }
     let out = Command::new("ffprobe")
         .args([
             "-v",
@@ -81,7 +161,7 @@ pub fn probe(path: &Path) -> Result<MediaInfo, String> {
             "-select_streams",
             "v:0",
             "-show_entries",
-            "stream=width,height,avg_frame_rate,nb_frames,codec_name:format=duration,format_name",
+            "stream=width,height,avg_frame_rate,nb_frames,codec_name:stream_tags=alpha_mode:format=duration,format_name",
             "-of",
             "default=noprint_wrappers=1",
         ])
@@ -118,11 +198,19 @@ pub fn probe(path: &Path) -> Result<MediaInfo, String> {
             .or_else(|| num("duration").map(|d| (d * fps).round()))
             .map(|n| n as u64)
     });
+    let alpha = field("TAG:alpha_mode") == Some("1");
+    let decoder = match field("codec_name") {
+        Some("vp9") if alpha => Some("libvpx-vp9"),
+        Some("vp8") if alpha => Some("libvpx"),
+        _ => None,
+    };
     Ok(MediaInfo {
         width: width as u32,
         height: height as u32,
         fps,
         frames,
+        decoder,
+        sequence_start: None,
     })
 }
 
@@ -139,9 +227,28 @@ impl Decoder {
     fn start(path: &Path, info: &MediaInfo, from: u64) -> Result<Self, String> {
         let mut cmd = Command::new("ffmpeg");
         cmd.args(["-v", "error", "-nostdin"]);
-        if let Some(fps) = info.fps.filter(|_| from > 0) {
+        // Décodage matériel sur demande (`KINETIK_HWACCEL=vaapi`, `auto`…) : utile pour du HEVC
+        // 4K ; en H.264 1080p, le décodage logiciel (≈ 150 i/s) va plus vite que VA-API, dont
+        // les images doivent revenir du GPU avant le tube.
+        if let Ok(accel) = std::env::var("KINETIK_HWACCEL")
+            && !accel.is_empty()
+        {
+            cmd.args(["-hwaccel", &accel]);
+        }
+        if let Some(start) = info.sequence_start {
+            // Séquence : on commence directement au bon numéro.
+            cmd.args([
+                "-framerate",
+                &format!("{SEQUENCE_FPS}"),
+                "-start_number",
+                &(start + from).to_string(),
+            ]);
+        } else if let Some(fps) = info.fps.filter(|_| from > 0) {
             // Une demi-image avant l'instant de début : la première image sortie est `from`.
             cmd.args(["-ss", &format!("{:.6}", (from as f64 - 0.5) / fps)]);
+        }
+        if let Some(dec) = info.decoder {
+            cmd.args(["-c:v", dec]);
         }
         cmd.arg("-i")
             .arg(path)
@@ -519,6 +626,8 @@ mod tests {
             height: 2,
             fps: Some(24000.0 / 1001.0),
             frames: Some(10),
+            decoder: None,
+            sequence_start: None,
         };
         assert_eq!(i.frame_index(-1.0), 0);
         assert_eq!(i.frame_index(0.0), 0);
@@ -528,6 +637,62 @@ mod tests {
         assert_eq!(i.frame_index(100.0), 9);
         let still = MediaInfo { fps: None, ..i };
         assert_eq!(still.frame_index(5.0), 0);
+    }
+
+    /// Séquences d'images, WebM VP9 avec alpha : reconnues et décodées avec leur transparence.
+    #[test]
+    fn sequences_and_alpha_video_are_read() {
+        let dir = std::env::temp_dir().join(format!("kinetik-inputs-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("seq")).unwrap();
+        let run = |args: &[&str]| {
+            Command::new("ffmpeg")
+                .args(["-v", "error", "-y"])
+                .args(args)
+                .status()
+                .is_ok_and(|s| s.success())
+        };
+        let src =
+            "color=c=red:s=16x8:r=12:d=0.5,format=rgba,geq=r='20*N':g=0:b=0:a='if(lt(X,8),255,0)'";
+        let seq = dir.join("seq").join("img_%03d.png");
+        let webm = dir.join("alpha.webm");
+        if !run(&[
+            "-f",
+            "lavfi",
+            "-i",
+            src,
+            "-start_number",
+            "7",
+            seq.to_str().unwrap(),
+        ]) || !run(&[
+            "-f",
+            "lavfi",
+            "-i",
+            src,
+            "-c:v",
+            "libvpx-vp9",
+            "-pix_fmt",
+            "yuva420p",
+            webm.to_str().unwrap(),
+        ]) {
+            eprintln!("ffmpeg absent : test sauté");
+            return;
+        }
+        // Une image de la séquence donne son motif.
+        let pattern = sequence_pattern(&dir.join("seq").join("img_008.png")).unwrap();
+        assert_eq!(pattern, seq);
+        let info = probe(&seq).unwrap();
+        assert_eq!((info.frames, info.sequence_start), (Some(6), Some(7)));
+        let store = FootageStore::new();
+        // Image 2 de la séquence (img_009) : rouge 40.
+        let img = store.frame(&seq, 2.0 / SEQUENCE_FPS + 1e-3).unwrap();
+        assert_eq!(red(&img), 40);
+        // WebM : décodeur libvpx, colonne de droite transparente.
+        assert_eq!(probe(&webm).unwrap().decoder, Some("libvpx-vp9"));
+        let img = store.frame(&webm, 0.0).unwrap();
+        let px = img.data.data();
+        assert_eq!(px[3], 255);
+        assert_eq!(px[12 * 4 + 3], 0);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Vidéo de test : 12 images à 12 i/s, l'image `n` est unie de rouge `20·n`.
