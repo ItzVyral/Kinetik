@@ -42,6 +42,7 @@ oxc_span = "0.162"
 serde = { version = "1", features = ["derive"] }
 ron = "0.12"
 cpal = "0.18"
+rustfft = "6.4"
 symphonia = { version = "0.6", default-features = false, features = ["mp3", "aac", "isomp4", "flac", "wav", "pcm", "ogg", "vorbis"] }
 vello = "0.12"
 parley = { version = "0.14", features = ["complex-scripts"] }
