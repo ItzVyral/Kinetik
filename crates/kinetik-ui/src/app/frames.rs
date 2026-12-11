@@ -38,9 +38,40 @@ fn new_texture(device: &wgpu::Device, (w, h): (u32, u32)) -> wgpu::Texture {
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8Unorm,
-        usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+        usage: wgpu::TextureUsages::STORAGE_BINDING
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     })
+}
+
+/// Texture remplie avec l'image `img` (cache disque).
+fn upload(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    img: &kinetik_render::Image,
+) -> wgpu::Texture {
+    let texture = new_texture(device, (img.width, img.height));
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        &img.pixels,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(4 * img.width),
+            rows_per_image: Some(img.height),
+        },
+        wgpu::Extent3d {
+            width: img.width,
+            height: img.height,
+            depth_or_array_layers: 1,
+        },
+    );
+    texture
 }
 
 struct Slot {
@@ -247,6 +278,8 @@ struct Job {
     t: f64,
     scale: f64,
     size: (u32, u32),
+    /// Clé du cache disque (empreinte du projet connue).
+    disk_key: Option<String>,
 }
 
 /// Image pré-rendue (ou erreur).
@@ -279,7 +312,15 @@ impl std::fmt::Debug for Prefetch {
 
 impl Prefetch {
     /// `workers` fils jumeaux de `renderer` (aucun si un jumeau ne peut pas être créé).
-    pub fn new(renderer: &Renderer, device: &wgpu::Device, workers: usize) -> Self {
+    pub fn new(
+        renderer: &Renderer,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        workers: usize,
+    ) -> Self {
+        // Cache disque partagé par les fils (phase 20) : une image déjà rendue lors d'une
+        // session précédente est relue au lieu d'être recalculée.
+        let disk = kinetik_render::cache::FrameCache::open_default().map(Arc::new);
         let (job_tx, job_rx) = mpsc::channel::<Job>();
         let (done_tx, results) = mpsc::channel::<Done>();
         let job_rx = Arc::new(Mutex::new(job_rx));
@@ -289,6 +330,7 @@ impl Prefetch {
             let Ok(mut twin) = renderer.fork() else { break };
             let (job_rx, done_tx) = (Arc::clone(&job_rx), done_tx.clone());
             let (generation, device) = (Arc::clone(&generation), device.clone());
+            let (queue, disk) = (queue.clone(), disk.clone());
             let spawned = std::thread::Builder::new()
                 .name(format!("kinetik-prerendu-{n}"))
                 .spawn(move || {
@@ -299,7 +341,19 @@ impl Prefetch {
                         };
                         let Ok(job) = job else { break };
                         // Périmé (le projet a changé depuis la demande) : sauté.
-                        let texture = if job.generation == generation.load(Ordering::Relaxed) {
+                        let fresh = job.generation == generation.load(Ordering::Relaxed);
+                        let texture = if let (true, Some(disk), Some(k)) =
+                            (fresh, disk.as_ref(), job.disk_key.as_ref())
+                        {
+                            let img = match disk.get(k) {
+                                Some(img) => Ok(img),
+                                None => twin
+                                    .render_scaled(&job.project, &job.comp, job.t, job.scale)
+                                    .inspect(|img| disk.put(k, img)),
+                            };
+                            img.map(|img| upload(&device, &queue, &img))
+                                .map_err(|e| e.to_string())
+                        } else if fresh {
                             let texture = new_texture(&device, job.size);
                             let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
                             twin.render_to_view_scaled(
@@ -364,6 +418,7 @@ impl Prefetch {
         cache: &FrameCache,
         key: &CacheKey,
         project: &Arc<Project>,
+        project_hash: Option<u64>,
         frames: impl IntoIterator<Item = (i64, f64)>,
     ) {
         self.set_key(key);
@@ -384,6 +439,9 @@ impl Prefetch {
                 t,
                 scale: key.scale,
                 size: key.size,
+                disk_key: project_hash
+                    .filter(|_| key.preview == 0)
+                    .map(|h| kinetik_render::cache::frame_key(h, &key.comp, t, key.scale)),
             };
             if jobs.send(job).is_ok() {
                 self.in_flight.insert(frame);

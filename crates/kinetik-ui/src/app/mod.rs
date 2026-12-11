@@ -106,6 +106,8 @@ pub struct State {
     prefetch: Option<frames::Prefetch>,
     /// Instantané partagé du projet pour les fils de pré-rendu, par révision.
     snapshot: Option<(u64, std::sync::Arc<Project>)>,
+    /// Empreinte du projet (cache disque) et sa révision.
+    snapshot_hash: Option<(u64, u64)>,
     /// Résolution du viewer (`None` : automatique selon le zoom, comme AE).
     pub resolution: Option<kinetik_render::Resolution>,
     /// Pixels d'écran par pixel de comp (zoom du viewer × densité de l'écran).
@@ -223,6 +225,7 @@ impl State {
             frames: frames::FrameCache::new(1 << 30),
             prefetch: None,
             snapshot: None,
+            snapshot_hash: None,
             resolution: None,
             view_zoom: 1.0,
             bounds: (None, Vec::new()),
@@ -493,6 +496,7 @@ impl State {
     fn schedule_prefetch(&mut self, key: &frames::CacheKey, frame: i64) {
         let fps = self.fps();
         let (a, b) = self.work_range();
+        let dir = self.project_dir();
         let (Some(gpu), Some(renderer)) = (self.gpu.as_ref(), self.renderer.as_ref()) else {
             return;
         };
@@ -500,7 +504,7 @@ impl State {
             let workers = kinetik_render::parallel::default_threads()
                 .saturating_sub(1)
                 .max(1);
-            frames::Prefetch::new(renderer, &gpu.device, workers)
+            frames::Prefetch::new(renderer, &gpu.device, &gpu.queue, workers)
         });
         if prefetch.workers() == 0 {
             return;
@@ -514,6 +518,15 @@ impl State {
                 p
             }
         };
+        // Empreinte du projet pour le cache disque, une fois par révision.
+        let hash = match self.snapshot_hash {
+            Some((r, h)) if r == revision => h,
+            _ => {
+                let h = kinetik_render::cache::project_hash(&project, Some(&dir));
+                self.snapshot_hash = Some((revision, h));
+                h
+            }
+        };
         let (fa, fb) = (
             fps.time_to_frame(a),
             fps.time_to_frame(b).max(fps.time_to_frame(a) + 1),
@@ -524,7 +537,7 @@ impl State {
             let f = fa + (frame + k - fa).rem_euclid(span);
             (f, fps.frame_to_time(f))
         });
-        prefetch.request(&self.frames, key, &project, frames);
+        prefetch.request(&self.frames, key, &project, Some(hash), frames);
     }
 
     /// Boîtes des calques à l'instant courant (repère de chaque calque).
