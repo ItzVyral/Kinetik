@@ -90,6 +90,23 @@ enum Cmd {
         #[arg(long)]
         threads: Option<usize>,
     },
+    /// Roto Brush : détoure le sujet peint (coups de pinceau d'un fichier RON, liste de
+    /// `RotoStroke`) et suit le sujet sur les images suivantes ; masque en FFV1 gris.
+    Roto {
+        video: PathBuf,
+        /// Coups de pinceau : `[(t: 1.0, radius: 12.0, points: [(x, y), …]), …]` (px et s du
+        /// média ; `foreground: false` pour l'arrière-plan).
+        #[arg(long)]
+        strokes: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+        /// Début dans la vidéo (s) ; par défaut le premier coup.
+        #[arg(long)]
+        start: Option<f64>,
+        /// Durée (s) ; par défaut jusqu'à la fin.
+        #[arg(long)]
+        duration: Option<f64>,
+    },
     /// Liste les formats prédéfinis d'export.
     Presets,
     /// Affiche les compositions d'un projet.
@@ -567,6 +584,49 @@ fn segment(
     Ok(())
 }
 
+fn roto(
+    video: &Path,
+    strokes: &Path,
+    output: &Path,
+    start: Option<f64>,
+    duration: Option<f64>,
+) -> Result<()> {
+    let text =
+        std::fs::read_to_string(strokes).map_err(|e| format!("{} : {e}", strokes.display()))?;
+    let strokes: Vec<kinetik_core::RotoStroke> =
+        ron::from_str(&text).map_err(|e| format!("{} : {e}", strokes.display()))?;
+    let first = strokes
+        .iter()
+        .map(|s| s.t)
+        .min_by(f64::total_cmp)
+        .ok_or("aucun coup de pinceau")?;
+    let start = start.unwrap_or(first);
+    let info = kinetik_vision::video::probe(video)?;
+    let duration = duration
+        .or(info.duration.map(|d| d - start))
+        .unwrap_or(0.0)
+        .max(0.0);
+    let clock = Instant::now();
+    let summary = kinetik_vision::video::roto_clip(
+        video,
+        &strokes,
+        start,
+        duration,
+        output,
+        &mut |n, total| {
+            eprint!("\rimage {n}/{total}");
+            true
+        },
+    )?;
+    eprintln!(
+        "\r{} : {} images en {:.1} s",
+        output.display(),
+        summary.frames,
+        clock.elapsed().as_secs_f64()
+    );
+    Ok(())
+}
+
 fn analyze(path: &Path, beats: bool) -> Result<()> {
     let start = Instant::now();
     let clip = kinetik_audio::decode_file(path).map_err(|e| e.to_string())?;
@@ -811,6 +871,13 @@ fn main() -> ExitCode {
             frame,
             threads,
         } => segment(video, output, *start, *duration, *frame, *threads),
+        Cmd::Roto {
+            video,
+            strokes,
+            output,
+            start,
+            duration,
+        } => roto(video, strokes, output, *start, *duration),
         Cmd::Presets => {
             presets();
             Ok(())
