@@ -109,6 +109,21 @@ pub struct Switches {
     /// Calque 3D (profondeur, orientation, rotations X/Y ; vu par la caméra de la comp).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub three_d: bool,
+    /// Fusion d'images d'un métrage ralenti (`06-motion-blur-rendu.md` §5).
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub frame_blend: FrameBlend,
+}
+
+/// Fusion d'images (Frame Blending d'AE, `06-motion-blur-rendu.md` §5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum FrameBlend {
+    /// Image source exacte.
+    #[default]
+    Off,
+    /// Fondu des deux images qui encadrent l'instant (Frame Mix).
+    Mix,
+    /// Interpolation par flux optique (Pixel Motion).
+    PixelMotion,
 }
 
 impl Default for Switches {
@@ -120,6 +135,7 @@ impl Default for Switches {
             shy: false,
             motion_blur: false,
             three_d: false,
+            frame_blend: FrameBlend::Off,
         }
     }
 }

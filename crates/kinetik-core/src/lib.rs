@@ -29,7 +29,8 @@ pub use format::{FormatError, from_ron_str, to_ron_string};
 pub use glam::{DMat4, DVec2, DVec3};
 pub use gradient::Gradient;
 pub use layer::{
-    BlendMode, CameraLayer, Layer, LayerId, LayerKind, MatteMode, SolidLayer, Switches, TrackMatte,
+    BlendMode, CameraLayer, FrameBlend, Layer, LayerId, LayerKind, MatteMode, SolidLayer, Switches,
+    TrackMatte,
 };
 pub use mask::{Mask, MaskMode};
 pub use path::{Path, Vertex};
