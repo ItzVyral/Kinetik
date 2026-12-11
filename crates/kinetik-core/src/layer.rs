@@ -114,6 +114,20 @@ pub struct Switches {
     pub frame_blend: FrameBlend,
 }
 
+/// Coup de pinceau du Roto Brush (AE : Roto Brush, Alt+W) sur une image d'un métrage.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RotoStroke {
+    /// Instant du média (s) de l'image peinte.
+    pub t: f64,
+    /// Premier plan (vert) ou arrière-plan (rouge, Alt dans AE).
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub foreground: bool,
+    /// Rayon du pinceau (px du média).
+    pub radius: f64,
+    /// Tracé, en px du média.
+    pub points: Vec<(f64, f64)>,
+}
+
 /// Fusion d'images (Frame Blending d'AE, `06-motion-blur-rendu.md` §5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum FrameBlend {
@@ -230,6 +244,9 @@ pub struct Layer {
     /// lui-même restent en temps de calque.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub time_remap: Option<Property<f64>>,
+    /// Coups du Roto Brush (métrage) : à propager pour obtenir le masque du sujet.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub roto: Vec<RotoStroke>,
     /// Masques, combinés dans l'ordre (repère du calque).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub masks: Vec<Mask>,
@@ -269,6 +286,7 @@ impl Layer {
             stretch: 100.0,
             parent: None,
             time_remap: None,
+            roto: Vec::new(),
             masks: Vec::new(),
             effects: Vec::new(),
             matte: None,
