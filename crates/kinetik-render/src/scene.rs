@@ -254,6 +254,7 @@ fn layer_is_drawn(layer: &Layer, comp: &Composition, t: f64, any_solo: bool) -> 
                 | LayerKind::Comp(_)
                 | LayerKind::Footage(_)
                 | LayerKind::Adjustment
+                | LayerKind::Particles(_)
         )
 }
 
@@ -1877,6 +1878,9 @@ fn draw_layer(
             }
         }
         LayerKind::Text(text) => draw_text(scene, ctx, text, local_t, tempo, affine),
+        LayerKind::Particles(p) => {
+            draw_particles(project, comp, layer, p, local_t, scene, ctx, affine, depth);
+        }
         LayerKind::Comp(id) => {
             if let Some(inner) = project.comps.get(id).filter(|_| depth < MAX_PRECOMP_DEPTH) {
                 // Une précomposition est découpée à ses dimensions et, si un de ses calques a un
@@ -1945,6 +1949,97 @@ fn media_speed(layer: &Layer, local_t: f64, tempo: Option<&Tempo>) -> f64 {
     (d / (2.0 * H) * 100.0 / stretch).abs()
 }
 
+/// Calque de particules (`docs/engine/particules.md`) à son temps local `t`.
+#[allow(clippy::too_many_arguments, reason = "contexte de rendu d'un calque")]
+fn draw_particles(
+    project: &Project,
+    comp: &Composition,
+    layer: &Layer,
+    p: &kinetik_core::ParticleLayer,
+    t: f64,
+    scene: &mut dyn Canvas,
+    ctx: &mut TextCtx<'_>,
+    affine: Affine,
+    depth: u32,
+) {
+    use crate::particles as pt;
+    use kinetik_core::Bursts;
+    let tempo = comp.tempo.as_ref();
+    // Rafales en temps du calque.
+    let bursts: Vec<f64> = match &p.bursts {
+        Bursts::None => Vec::new(),
+        Bursts::Beats { every, .. } => {
+            let tp = tempo.copied().unwrap_or_default();
+            let every = every.max(0.125);
+            let last = tp.secs_to_beats(comp.duration);
+            (0..)
+                .map(|k| f64::from(k) * every)
+                .take_while(|&b| b <= last)
+                .map(|b| layer.local_time(tp.beats_to_secs(b), tempo))
+                .collect()
+        }
+        Bursts::Hits { kind, .. } => comp
+            .hit_times(*kind)
+            .iter()
+            .map(|&h| layer.local_time(h, tempo))
+            .collect(),
+    };
+    let mut births = pt::births(p, t, |u| kinetik_anim::value_at(&p.rate, u, tempo), &bursts);
+    if births.len() > pt::MAX_ALIVE {
+        births.drain(..births.len() - pt::MAX_ALIVE);
+    }
+    // Contours du calque émetteur, relevés au besoin (une fois par dixième de seconde).
+    let emitter = match &p.emitter {
+        kinetik_core::Emitter::Layer(id) => comp
+            .layer_index(*id)
+            .filter(|&i| !matches!(comp.layers[i].kind, LayerKind::Particles(_))),
+        _ => None,
+    };
+    let me = layer.id.and_then(|id| comp.layer_index(id));
+    let mut cache: std::collections::HashMap<i64, Option<std::rc::Rc<pt::Outline>>> =
+        std::collections::HashMap::new();
+    let mut outline = |q: f64| -> Option<std::rc::Rc<pt::Outline>> {
+        let i = emitter?;
+        cache
+            .entry((q * 10.0).round() as i64)
+            .or_insert_with(|| {
+                let source = &comp.layers[i];
+                let comp_t = layer.comp_time(q, tempo);
+                let world = world_matrices(comp, comp_t);
+                // Repère de l'émetteur → repère du calque de particules.
+                let to_here = me
+                    .and_then(|m| world.get(m))
+                    .map_or(Affine::IDENTITY, |m| affine_from_mat4(*m).inverse())
+                    * affine_from_mat4(*world.get(i)?);
+                let mut o = pt::Outline::default();
+                let local = source.local_time(comp_t, tempo);
+                draw_layer(
+                    project,
+                    comp,
+                    source,
+                    local,
+                    0.0,
+                    &mut o,
+                    ctx,
+                    to_here,
+                    depth + 1,
+                );
+                (!o.is_empty()).then(|| std::rc::Rc::new(o))
+            })
+            .clone()
+    };
+    let alive: Vec<pt::Particle> = births
+        .iter()
+        .filter_map(|&b| {
+            let spawn = pt::spawn_point(p, b, &mut outline)?;
+            pt::simulate(p, b, t, spawn)
+        })
+        .collect();
+    for q in &alive {
+        pt::draw(scene, p, q, affine);
+    }
+}
+
 /// Boîte englobante d'un calque à l'instant de comp `t`, dans le repère **du calque** (avant son
 /// transform) : poignées et sélection du viewer. `None` pour un calque sans contenu dessiné
 /// (nul, audio…).
@@ -1965,7 +2060,7 @@ pub fn layer_bounds(
         }
         LayerKind::Comp(id) => project.comps.get(id).map(comp_rect),
         // Calque d'effets : la taille de la comp, comme un solide (AE).
-        LayerKind::Adjustment => Some(comp_rect(comp)),
+        LayerKind::Adjustment | LayerKind::Particles(_) => Some(comp_rect(comp)),
         LayerKind::Footage(id) => {
             let (w, h) = footage_size(project, comp, id);
             Some(Rect::new(0.0, 0.0, f64::from(w), f64::from(h)))

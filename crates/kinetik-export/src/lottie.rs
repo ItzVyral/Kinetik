@@ -513,6 +513,13 @@ impl Ctx<'_> {
                     continue;
                 }
                 LayerKind::Audio(_) => continue,
+                LayerKind::Particles(_) => {
+                    self.warn(format!(
+                        "« {} » : particules non exportées (simulation, pas d'équivalent Lottie)",
+                        l.name
+                    ));
+                    continue;
+                }
             };
             o.insert("ddd".into(), json!(0));
             o.insert("ind".into(), json!(i + 1));
