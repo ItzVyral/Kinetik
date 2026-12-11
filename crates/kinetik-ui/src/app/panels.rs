@@ -97,6 +97,13 @@ pub fn project(ui: &mut egui::Ui, s: &mut State) {
 }
 
 pub fn properties(ui: &mut egui::Ui, s: &mut State) {
+    // Le panneau défile : effets, courbes et expressions dépassent vite sa hauteur.
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .show(ui, |ui| properties_content(ui, s));
+}
+
+fn properties_content(ui: &mut egui::Ui, s: &mut State) {
     let Some(comp) = s.doc.comp().cloned() else {
         return;
     };
@@ -356,6 +363,12 @@ fn effects_section(ui: &mut egui::Ui, s: &mut State, i: usize, layer: &kinetik_c
             });
         });
     }
+    for (k, e) in layer.effects.iter().enumerate() {
+        if matches!(e, kinetik_core::Effect::Curves { .. }) {
+            ui.label(RichText::new(format!("{}. Courbes", k + 1)).small());
+            curves_editor(ui, s, i, k, e);
+        }
+    }
     if ui.small_button("Régler dans la timeline (E)").clicked() {
         s.doc.selection.only_layer(i);
         s.request(Action::ShowEffects);
@@ -372,6 +385,163 @@ fn effects_section(ui: &mut egui::Ui, s: &mut State, i: usize, layer: &kinetik_c
                 }
             }
         });
+    }
+}
+
+/// Éditeur de l'effet Courbes `k` du calque `i` (`09-couleur.md` §3) : canal RVB ou rouge,
+/// vert, bleu ; glisser un point le déplace, cliquer ailleurs en ajoute un, clic droit sur un
+/// point le retire.
+fn curves_editor(ui: &mut egui::Ui, s: &mut State, i: usize, k: usize, e: &kinetik_core::Effect) {
+    let kinetik_core::Effect::Curves {
+        rgb,
+        red,
+        green,
+        blue,
+    } = e
+    else {
+        return;
+    };
+    let id = egui::Id::unique(("courbes", i, k));
+    let mut ch: usize = ui.data(|d| d.get_temp(id).unwrap_or(0));
+    const CHANNELS: [(&str, Color32); 4] = [
+        ("RVB", Color32::from_gray(230)),
+        ("Rouge", Color32::from_rgb(240, 80, 80)),
+        ("Vert", Color32::from_rgb(90, 210, 110)),
+        ("Bleu", Color32::from_rgb(90, 150, 250)),
+    ];
+    ui.horizontal(|ui| {
+        for (n, (name, _)) in CHANNELS.iter().enumerate() {
+            if ui.selectable_label(ch == n, *name).clicked() {
+                ch = n;
+            }
+        }
+    });
+    ui.data_mut(|d| d.insert_temp(id, ch));
+    let current = match ch {
+        0 => rgb,
+        1 => red,
+        2 => green,
+        _ => blue,
+    };
+    let mut pts: Vec<(f64, f64)> = if current.is_empty() {
+        vec![(0.0, 0.0), (1.0, 1.0)]
+    } else {
+        let mut v = current.clone();
+        v.sort_by(|a, b| a.0.total_cmp(&b.0));
+        v
+    };
+    let side = ui.available_width().clamp(120.0, 220.0);
+    let (rect, resp) =
+        ui.allocate_exact_size(egui::Vec2::splat(side), egui::Sense::click_and_drag());
+    let to_screen = |(x, y): (f64, f64)| {
+        egui::Pos2::new(
+            rect.left() + x as f32 * side,
+            rect.bottom() - y as f32 * side,
+        )
+    };
+    let to_curve = |p: egui::Pos2| {
+        (
+            f64::from((p.x - rect.left()) / side).clamp(0.0, 1.0),
+            f64::from((rect.bottom() - p.y) / side).clamp(0.0, 1.0),
+        )
+    };
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 2.0, Color32::from_gray(24));
+    for q in 1..4 {
+        let f = q as f32 / 4.0;
+        let grid = egui::Stroke::new(1.0, Color32::from_gray(45));
+        painter.vline(rect.left() + f * side, rect.y_range(), grid);
+        painter.hline(rect.x_range(), rect.top() + f * side, grid);
+    }
+    painter.line_segment(
+        [rect.left_bottom(), rect.right_top()],
+        egui::Stroke::new(1.0, Color32::from_gray(60)),
+    );
+    let color = CHANNELS[ch].1;
+    {
+        let f = kinetik_render::color_fx::monotone_curve(&pts);
+        let line: Vec<egui::Pos2> = (0..=64)
+            .map(|n| {
+                let x = f64::from(n) / 64.0;
+                to_screen((x, f(x).clamp(0.0, 1.0)))
+            })
+            .collect();
+        painter.add(egui::Shape::line(line, egui::Stroke::new(1.8, color)));
+    }
+    for &p in &pts {
+        painter.circle_filled(to_screen(p), 4.0, color);
+    }
+    // Point sous le pointeur.
+    let near = |pts: &[(f64, f64)], at: egui::Pos2| {
+        pts.iter()
+            .enumerate()
+            .map(|(n, &p)| (n, to_screen(p).distance(at)))
+            .filter(|(_, d)| *d < 9.0)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(n, _)| n)
+    };
+    let drag_id = id.with("glisse");
+    let mut changed = false;
+    if resp.drag_started()
+        && let Some(at) = resp.interact_pointer_pos()
+    {
+        let n = near(&pts, at).unwrap_or_else(|| {
+            pts.push(to_curve(at));
+            pts.len() - 1
+        });
+        ui.data_mut(|d| d.insert_temp(drag_id, Some(pts[n])));
+        changed = true;
+    }
+    if resp.dragged()
+        && let Some(at) = resp.interact_pointer_pos()
+        && let Some(Some(from)) = ui.data(|d| d.get_temp::<Option<(f64, f64)>>(drag_id))
+        && let Some(n) = pts.iter().position(|&p| p == from)
+    {
+        pts[n] = to_curve(at);
+        ui.data_mut(|d| d.insert_temp(drag_id, Some(pts[n])));
+        changed = true;
+    }
+    if resp.drag_stopped() {
+        ui.data_mut(|d| d.insert_temp::<Option<(f64, f64)>>(drag_id, None));
+        s.doc.end_gesture();
+    }
+    if resp.clicked()
+        && let Some(at) = resp.interact_pointer_pos()
+        && near(&pts, at).is_none()
+    {
+        pts.push(to_curve(at));
+        changed = true;
+    }
+    if resp.secondary_clicked()
+        && let Some(at) = resp.interact_pointer_pos()
+        && let Some(n) = near(&pts, at)
+    {
+        pts.remove(n);
+        changed = true;
+    }
+    if changed {
+        pts.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let identity = pts == [(0.0, 0.0), (1.0, 1.0)];
+        s.doc.gesture("Courbes", |c| {
+            if let Some(kinetik_core::Effect::Curves {
+                rgb,
+                red,
+                green,
+                blue,
+            }) = c.layers.get_mut(i).and_then(|l| l.effects.get_mut(k))
+            {
+                let target = match ch {
+                    0 => rgb,
+                    1 => red,
+                    2 => green,
+                    _ => blue,
+                };
+                *target = if identity { Vec::new() } else { pts };
+            }
+        });
+        if !resp.dragged() {
+            s.doc.end_gesture();
+        }
     }
 }
 
