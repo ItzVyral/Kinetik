@@ -446,3 +446,10 @@ fn color_correction() {
 fn glow_and_rgb_split() {
     golden("glow-rgb", "tests/golden/glow-rgb.kinetik", 0.0);
 }
+
+/// Secousse caméra calée sur le temps (nul parent, expressions `onBeat` et `noise`) : 0,03 s
+/// après le temps 2, le titre est décalé, tourné et zoomé par rapport à son contour au repos.
+#[test]
+fn beat_shake() {
+    golden("shake", "tests/golden/shake.kinetik", 1.03);
+}
