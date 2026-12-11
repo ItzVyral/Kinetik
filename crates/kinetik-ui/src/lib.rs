@@ -1,5 +1,6 @@
 //! Application de bureau Kinetik : logique d'édition (testable sans fenêtre) et interface egui.
 
+pub mod anime_edit;
 pub mod app;
 pub mod cutting;
 pub mod doc;
