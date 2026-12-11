@@ -1,0 +1,64 @@
+(
+  version: 1,
+  comps: {
+    "grille": (
+      name: "Grille claire",
+      size: (200, 200),
+      fps: (30, 1),
+      duration: 1.0,
+      bg: "#E8E8EC",
+      layers: [
+        (
+          name: "barres",
+          kind: Shape((groups: [
+            (items: [Rect(size: (14.0, 180.0)), Fill(color: "#16161A")], transform: (position: (40.0, 100.0))),
+            (items: [Rect(size: (14.0, 180.0)), Fill(color: "#16161A")], transform: (position: (80.0, 100.0))),
+            (items: [Rect(size: (14.0, 180.0)), Fill(color: "#16161A")], transform: (position: (120.0, 100.0))),
+            (items: [Rect(size: (14.0, 180.0)), Fill(color: "#16161A")], transform: (position: (160.0, 100.0))),
+            (items: [Ellipse(size: (60.0, 60.0)), Fill(color: "#FF3B6B")], transform: (position: (100.0, 100.0))),
+          ])),
+        ),
+        (name: "fond", kind: Solid((color: "#E8E8EC"))),
+      ],
+    ),
+    "main": (
+      name: "Glow, Deep Glow (teinté), aberration chromatique directionnelle et radiale",
+      size: (800, 200),
+      fps: (30, 1),
+      duration: 1.0,
+      bg: "#0B0B10",
+      layers: [
+        (
+          name: "Glow",
+          kind: Shape((groups: [(items: [
+            Polystar(points: 5.0, outer_radius: 50.0, inner_radius: 22.0),
+            Fill(color: "#FFFFFF"),
+          ])])),
+          transform: (position: (100.0, 100.0)),
+          effects: [Glow(threshold: 50.0, radius: 40.0, intensity: 1.0)],
+        ),
+        (
+          name: "Deep Glow",
+          kind: Shape((groups: [(items: [
+            Polystar(points: 5.0, outer_radius: 50.0, inner_radius: 22.0),
+            Fill(color: "#FFFFFF"),
+          ])])),
+          transform: (position: (300.0, 100.0)),
+          effects: [DeepGlow(radius: 120.0, exposure: 0.0, threshold: 50.0, color: "#FF5AA0", tint: 60.0)],
+        ),
+        (
+          name: "RVB directionnel",
+          kind: Comp("grille"),
+          transform: (anchor: (100.0, 100.0), position: (500.0, 100.0)),
+          effects: [ChromaticAberration(amount: 6.0, angle: 0.0)],
+        ),
+        (
+          name: "RVB radial",
+          kind: Comp("grille"),
+          transform: (anchor: (100.0, 100.0), position: (700.0, 100.0)),
+          effects: [ChromaticAberration(amount: 10.0, radial: true)],
+        ),
+      ],
+    ),
+  },
+)

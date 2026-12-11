@@ -439,3 +439,10 @@ fn color_correction() {
         0.0,
     );
 }
+
+/// Glow d'AE face au Deep Glow (six rayons doublés, teinté ; 06 §6), aberration chromatique
+/// directionnelle et radiale (06 §7).
+#[test]
+fn glow_and_rgb_split() {
+    golden("glow-rgb", "tests/golden/glow-rgb.kinetik", 0.0);
+}
