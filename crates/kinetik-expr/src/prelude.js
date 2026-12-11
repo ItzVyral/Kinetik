@@ -256,6 +256,29 @@ function onBeat(decay, t) {
   const b = $beatAt(t);
   return b < 0 ? 0 : Math.exp(-decay * (b - Math.floor(b)));
 }
+// Frappes détectées (grosse caisse, caisse claire, charleston, basse, voix) : comme onBeat,
+// 1 sur la frappe puis exp(−decay × temps écoulés depuis la dernière), 0 avant la première.
+function $lastHit(kind, t) {
+  const a = ($c.hits && $c.hits[kind]) || [];
+  let lo = 0, hi = a.length;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (a[m] <= t + 1e-9) lo = m + 1; else hi = m; }
+  return lo;
+}
+function hitCount(kind, t) { return $lastHit(String(kind), t === undefined ? time : t); }
+function onHit(kind, decay, t) {
+  if (decay === undefined) decay = 7;
+  if (t === undefined) t = time;
+  const a = ($c.hits && $c.hits[String(kind)]) || [];
+  const n = $lastHit(String(kind), t);
+  if (n === 0) return 0;
+  const unit = $c.bpm > 0 ? 60 / $c.bpm : 0.5;
+  return Math.exp(-decay * (t - a[n - 1]) / unit);
+}
+function onKick(decay, t) { return onHit("kick", decay, t); }
+function onSnare(decay, t) { return onHit("snare", decay, t); }
+function onHat(decay, t) { return onHit("hat", decay, t); }
+function onBass(decay, t) { return onHit("bass", decay, t); }
+function onVoice(decay, t) { return onHit("voice", decay, t); }
 const audio = {
   amp: function (band, t) { return $audio(band === undefined ? "wide" : String(band), t === undefined ? time : t); },
 };

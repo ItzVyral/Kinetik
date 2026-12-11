@@ -30,6 +30,14 @@ fn comp() -> Composition {
         t_beats: None,
         label: "drop".into(),
     });
+    c.hits.push(kinetik_core::HitTrack {
+        kind: kinetik_core::HitKind::Kick,
+        times: vec![0.0, 1.0, 2.0],
+    });
+    c.hits.push(kinetik_core::HitTrack {
+        kind: kinetik_core::HitKind::Snare,
+        times: vec![0.5, 1.5],
+    });
     c
 }
 
@@ -165,6 +173,15 @@ fn comp_markers_keys_and_music() {
     near(f(2.0, "bar"), 2.0);
     near(f(1.0, "onBeat()"), 1.0);
     near(f(1.25, "onBeat(7)"), (-3.5f64).exp());
+    // Frappes : décroissance par temps comme onBeat (120 BPM : un temps = 0,5 s).
+    near(f(1.0, "onKick()"), 1.0);
+    near(f(1.25, "onKick(7)"), (-3.5f64).exp());
+    near(f(0.25, "onSnare()"), 0.0);
+    near(f(1.75, "onSnare(2)"), (-1.0f64).exp());
+    near(f(1.75, "onHit(\"snare\", 2)"), (-1.0f64).exp());
+    near(f(1.75, "onHat()"), 0.0);
+    near(f(1.75, "hitCount(\"kick\")"), 2.0);
+    near(f(2.0, "hitCount(\"kick\")"), 3.0);
     near(f(0.0, "stagger(3, 5, 0.1)"), 0.3);
     near(f(0.0, "stagger(0, 5, 0.1, \"center\")"), 0.2);
     // Enveloppe basse normalisée (max 4) au pas de 0,5 s, échantillons centrés : à 1 s, entre

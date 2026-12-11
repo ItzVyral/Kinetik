@@ -410,6 +410,12 @@ impl Engine {
                 ms.set(i, k).map_err(js)?;
             }
             c.set("markers", ms).map_err(js)?;
+            let hits = Object::new(ctx.clone()).map_err(js)?;
+            for track in &comp.hits {
+                hits.set(track.kind.key(), track.times.clone())
+                    .map_err(js)?;
+            }
+            c.set("hits", hits).map_err(js)?;
             g.set("$c", c).map_err(js)?;
             ctx.eval::<(), _>("$reseed(0, false);").map_err(js)?;
             // Mode non strict, comme AE : `s = 1` sans déclaration est permis.

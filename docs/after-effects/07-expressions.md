@@ -25,6 +25,7 @@ AE permet d'attacher un script JS à n'importe quelle propriété. Kinetik fourn
 |---|---|
 | `beat`, `bar`, `beatPhase`, `bpm` | temps musicaux de la comp |
 | `onBeat(decay=7)` | 1 sur le temps puis décroissance exponentielle (pulsations) |
+| `onKick(decay=7)`, `onSnare()`, `onHat()`, `onBass()`, `onVoice()` | idem sur les frappes détectées (`docs/engine/frappes-et-pistes.md` §3) ; `onHit("kick", decay)`, `hitCount("snare")` |
 | `audio.amp(band="low"|"mid"|"high")` | amplitude audio filtrée à l'instant courant |
 | `stagger(i, n, step, order)` | décalage d'animation par index |
 
