@@ -285,6 +285,9 @@ fn properties_content(ui: &mut egui::Ui, s: &mut State) {
             });
         }
     }
+    if let LayerKind::Particles(p) = &layer.kind {
+        particles_section(ui, s, i, p);
+    }
     effects_section(ui, s, i, &layer);
     ui.separator();
     ui.label(RichText::new("Transform").strong());
@@ -542,6 +545,259 @@ fn curves_editor(ui: &mut egui::Ui, s: &mut State, i: usize, k: usize, e: &kinet
         if !resp.dragged() {
             s.doc.end_gesture();
         }
+    }
+}
+
+/// Réglages d'un calque de particules (`docs/engine/particules.md`).
+fn particles_section(ui: &mut egui::Ui, s: &mut State, i: usize, p: &kinetik_core::ParticleLayer) {
+    use kinetik_core::{Bursts, Emitter, HitKind, ParticleShape, Property};
+    let mut q = p.clone();
+    let layers: Vec<(kinetik_core::LayerId, String)> = s
+        .doc
+        .comp()
+        .map(|c| {
+            c.layers
+                .iter()
+                .filter(|l| !matches!(l.kind, LayerKind::Particles(_)))
+                .filter_map(|l| Some((l.id?, l.name.clone())))
+                .collect()
+        })
+        .unwrap_or_default();
+    ui.separator();
+    ui.label(RichText::new("Particules").strong());
+    let num = |ui: &mut egui::Ui,
+               label: &str,
+               v: &mut f64,
+               range: std::ops::RangeInclusive<f64>,
+               speed: f64| {
+        ui.label(label);
+        ui.add(
+            egui::DragValue::new(v)
+                .range(range)
+                .speed(speed)
+                .max_decimals(2),
+        );
+        ui.end_row();
+    };
+    egui::Grid::new(("particules", i))
+        .num_columns(2)
+        .show(ui, |ui| {
+            ui.label("Forme");
+            egui::ComboBox::from_id_salt(("forme", i))
+                .selected_text(format!("{:?}", q.shape))
+                .show_ui(ui, |ui| {
+                    for (shape, name) in [
+                        (ParticleShape::Spark, "Étincelle"),
+                        (ParticleShape::Petal, "Pétale"),
+                        (ParticleShape::Heart, "Cœur"),
+                        (ParticleShape::Shard, "Éclat"),
+                        (ParticleShape::Dot, "Point"),
+                        (ParticleShape::Star, "Étoile"),
+                    ] {
+                        ui.selectable_value(&mut q.shape, shape, name);
+                    }
+                });
+            ui.end_row();
+            ui.label("Couleurs");
+            ui.horizontal(|ui| {
+                let mut remove = None;
+                for (k, c) in q.colors.iter_mut().enumerate() {
+                    let mut rgba = c.to_srgb();
+                    if ui.color_edit_button_rgba_unmultiplied(&mut rgba).changed() {
+                        *c = Color::from_srgb(rgba[0], rgba[1], rgba[2], rgba[3]);
+                    }
+                    if ui.small_button("−").clicked() {
+                        remove = Some(k);
+                    }
+                }
+                if let Some(k) = remove.filter(|_| q.colors.len() > 1) {
+                    q.colors.remove(k);
+                }
+                if ui.small_button("+").clicked() {
+                    q.colors.push(Color::WHITE);
+                }
+            });
+            ui.end_row();
+            ui.label("Émetteur");
+            ui.horizontal(|ui| {
+                let kind = match q.emitter {
+                    Emitter::Point(_) => 0,
+                    Emitter::Rect { .. } => 1,
+                    Emitter::Layer(_) => 2,
+                };
+                let mut k = kind;
+                ui.selectable_value(&mut k, 0, "Point");
+                ui.selectable_value(&mut k, 1, "Rectangle");
+                ui.add_enabled_ui(!layers.is_empty(), |ui| {
+                    ui.selectable_value(&mut k, 2, "Calque");
+                });
+                if k != kind {
+                    let c = s.doc.comp().map_or(glam::DVec2::ZERO, |c| {
+                        glam::DVec2::new(f64::from(c.size.0), f64::from(c.size.1)) / 2.0
+                    });
+                    q.emitter = match k {
+                        1 => Emitter::Rect { center: c, size: c },
+                        2 => {
+                            Emitter::Layer(layers.first().map_or(kinetik_core::LayerId(0), |l| l.0))
+                        }
+                        _ => Emitter::Point(c),
+                    };
+                }
+            });
+            ui.end_row();
+            match &mut q.emitter {
+                Emitter::Point(x) => {
+                    ui.label("Position");
+                    ui.horizontal(|ui| {
+                        ui.add(egui::DragValue::new(&mut x.x).speed(1.0));
+                        ui.add(egui::DragValue::new(&mut x.y).speed(1.0));
+                    });
+                    ui.end_row();
+                }
+                Emitter::Rect { center, size } => {
+                    ui.label("Centre, taille");
+                    ui.horizontal(|ui| {
+                        ui.add(egui::DragValue::new(&mut center.x).speed(1.0));
+                        ui.add(egui::DragValue::new(&mut center.y).speed(1.0));
+                        ui.add(
+                            egui::DragValue::new(&mut size.x)
+                                .speed(1.0)
+                                .range(0.0..=20_000.0),
+                        );
+                        ui.add(
+                            egui::DragValue::new(&mut size.y)
+                                .speed(1.0)
+                                .range(0.0..=20_000.0),
+                        );
+                    });
+                    ui.end_row();
+                }
+                Emitter::Layer(id) => {
+                    ui.label("Calque");
+                    let name = layers
+                        .iter()
+                        .find(|l| l.0 == *id)
+                        .map_or("?", |l| l.1.as_str())
+                        .to_owned();
+                    egui::ComboBox::from_id_salt(("émetteur", i))
+                        .selected_text(name)
+                        .show_ui(ui, |ui| {
+                            for (lid, n) in &layers {
+                                ui.selectable_value(id, *lid, n);
+                            }
+                        });
+                    ui.end_row();
+                }
+            }
+            ui.label("Débit (par s)");
+            match &mut q.rate {
+                Property::Static(r) => {
+                    ui.add(egui::DragValue::new(r).range(0.0..=5000.0).speed(1.0));
+                }
+                Property::Animated(_) => {
+                    ui.label(RichText::new("animé (timeline)").weak());
+                }
+            }
+            ui.end_row();
+            ui.label("Rafales");
+            ui.horizontal(|ui| {
+                let kind = match q.bursts {
+                    Bursts::None => 0,
+                    Bursts::Beats { .. } => 1,
+                    Bursts::Hits { .. } => 2,
+                };
+                let mut k = kind;
+                ui.selectable_value(&mut k, 0, "Aucune");
+                ui.selectable_value(&mut k, 1, "Sur les temps");
+                ui.selectable_value(&mut k, 2, "Sur les frappes");
+                if k != kind {
+                    q.bursts = match k {
+                        1 => Bursts::Beats {
+                            every: 1.0,
+                            count: 30,
+                        },
+                        2 => Bursts::Hits {
+                            kind: HitKind::Kick,
+                            count: 30,
+                        },
+                        _ => Bursts::None,
+                    };
+                }
+                match &mut q.bursts {
+                    Bursts::Beats { every, count } => {
+                        ui.add(
+                            egui::DragValue::new(every)
+                                .range(0.25..=64.0)
+                                .speed(0.25)
+                                .prefix("tous les ")
+                                .suffix(" temps"),
+                        );
+                        ui.add(egui::DragValue::new(count).range(1..=2000).prefix("× "));
+                    }
+                    Bursts::Hits { kind, count } => {
+                        egui::ComboBox::from_id_salt(("frappe", i))
+                            .selected_text(kind.label())
+                            .show_ui(ui, |ui| {
+                                for h in HitKind::ALL {
+                                    ui.selectable_value(kind, h, h.label());
+                                }
+                            });
+                        ui.add(egui::DragValue::new(count).range(1..=2000).prefix("× "));
+                    }
+                    Bursts::None => {}
+                }
+            });
+            ui.end_row();
+            num(ui, "Durée de vie (s)", &mut q.lifetime, 0.05..=60.0, 0.01);
+            num(ui, "Vitesse (px/s)", &mut q.speed, 0.0..=20_000.0, 5.0);
+            num(ui, "Direction (°)", &mut q.direction, -360.0..=360.0, 1.0);
+            num(ui, "Ouverture (°)", &mut q.spread, 0.0..=360.0, 1.0);
+            num(ui, "Taille (px)", &mut q.size, 0.5..=2000.0, 0.5);
+            ui.label("Gravité, vent");
+            ui.horizontal(|ui| {
+                ui.add(egui::DragValue::new(&mut q.gravity.x).speed(5.0));
+                ui.add(egui::DragValue::new(&mut q.gravity.y).speed(5.0));
+            });
+            ui.end_row();
+            num(ui, "Résistance de l'air", &mut q.drag, 0.0..=50.0, 0.05);
+            num(ui, "Turbulence", &mut q.turbulence, 0.0..=20_000.0, 5.0);
+            num(
+                ui,
+                "Taille des tourbillons",
+                &mut q.turbulence_scale,
+                1.0..=20_000.0,
+                5.0,
+            );
+            num(ui, "Rotation (°/s)", &mut q.spin, 0.0..=5000.0, 5.0);
+            ui.label("Variations");
+            ui.horizontal(|ui| {
+                for (v, name) in [
+                    (&mut q.lifetime_var, "vie"),
+                    (&mut q.speed_var, "vitesse"),
+                    (&mut q.size_var, "taille"),
+                ] {
+                    ui.add(
+                        egui::DragValue::new(v)
+                            .range(0.0..=1.0)
+                            .speed(0.01)
+                            .prefix(format!("{name} ")),
+                    );
+                }
+            });
+            ui.end_row();
+            ui.label("");
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut q.shrink, "Rétrécir en fin de vie");
+                ui.add(egui::DragValue::new(&mut q.seed).prefix("graine "));
+            });
+            ui.end_row();
+        });
+    if q != *p {
+        s.doc.gesture("Particules", |c| {
+            if let Some(l) = c.layers.get_mut(i) {
+                l.kind = LayerKind::Particles(Box::new(q));
+            }
+        });
     }
 }
 

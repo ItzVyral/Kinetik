@@ -347,6 +347,135 @@ pub fn beat_shake(comp: &mut Composition, targets: &[usize]) -> usize {
     insert_layer(comp, null)
 }
 
+/// Préréglages de particules : (nom affiché, identifiant).
+pub const PARTICLE_PRESETS: [(&str, &str); 5] = [
+    ("Étincelles", "sparks"),
+    ("Pétales qui tombent", "petals"),
+    ("Cœurs sur la grosse caisse", "hearts"),
+    ("Éclats sur les mesures", "shards"),
+    ("Étincelles depuis le calque sélectionné", "from_layer"),
+];
+
+/// Calque de particules du préréglage `ident` ; `source` : calque émetteur (« from_layer »).
+pub fn particle_layer(
+    comp: &Composition,
+    ident: &str,
+    source: Option<kinetik_core::LayerId>,
+) -> Layer {
+    use kinetik_core::{Bursts, Emitter, HitKind, ParticleLayer, ParticleShape};
+    let (w, h) = (f64::from(comp.size.0), f64::from(comp.size.1));
+    let center = DVec2::new(w / 2.0, h / 2.0);
+    let hex = |c: &str| Color::from_hex(c).unwrap_or(Color::WHITE);
+    let scale = w.min(h) / 1080.0;
+    let base = ParticleLayer {
+        seed: comp.layers.len() as u32 * 7 + 1,
+        ..ParticleLayer::default()
+    };
+    let (name, p) = match ident {
+        "petals" => (
+            "Pétales",
+            ParticleLayer {
+                shape: ParticleShape::Petal,
+                colors: vec![hex("#FFB7D0"), hex("#FF8FB8"), hex("#FFE3EE")],
+                emitter: Emitter::Rect {
+                    center: DVec2::new(w / 2.0, -40.0 * scale),
+                    size: DVec2::new(w * 1.2, 10.0),
+                },
+                rate: Property::Static(14.0),
+                lifetime: 7.0,
+                lifetime_var: 0.3,
+                speed: 80.0 * scale,
+                direction: 180.0,
+                spread: 70.0,
+                size: 30.0 * scale,
+                gravity: DVec2::new(20.0, 50.0) * scale,
+                drag: 0.4,
+                turbulence: 90.0 * scale,
+                turbulence_scale: 260.0 * scale,
+                spin: 90.0,
+                shrink: false,
+                ..base
+            },
+        ),
+        "hearts" => (
+            "Cœurs",
+            ParticleLayer {
+                shape: ParticleShape::Heart,
+                colors: vec![hex("#FF3B6B"), hex("#FF8FB8"), hex("#FFFFFF")],
+                emitter: Emitter::Point(center),
+                rate: Property::Static(0.0),
+                bursts: if comp.hit_times(HitKind::Kick).is_empty() {
+                    Bursts::Beats {
+                        every: 1.0,
+                        count: 18,
+                    }
+                } else {
+                    Bursts::Hits {
+                        kind: HitKind::Kick,
+                        count: 18,
+                    }
+                },
+                lifetime: 1.2,
+                speed: 900.0 * scale,
+                drag: 2.5,
+                size: 46.0 * scale,
+                gravity: DVec2::new(0.0, 300.0) * scale,
+                spin: 120.0,
+                ..base
+            },
+        ),
+        "shards" => (
+            "Éclats",
+            ParticleLayer {
+                shape: ParticleShape::Shard,
+                colors: vec![hex("#FFFFFF"), hex("#9FE8FF"), hex("#5AA0FF")],
+                emitter: Emitter::Point(center),
+                rate: Property::Static(0.0),
+                bursts: Bursts::Beats {
+                    every: 4.0,
+                    count: 50,
+                },
+                lifetime: 1.0,
+                speed: 1400.0 * scale,
+                drag: 3.0,
+                size: 40.0 * scale,
+                spin: 720.0,
+                ..base
+            },
+        ),
+        "from_layer" => (
+            "Étincelles du calque",
+            ParticleLayer {
+                shape: ParticleShape::Spark,
+                colors: vec![hex("#FFE08A"), hex("#FFFFFF")],
+                emitter: source.map_or(Emitter::Point(center), Emitter::Layer),
+                rate: Property::Static(300.0),
+                lifetime: 0.7,
+                speed: 220.0 * scale,
+                size: 10.0 * scale,
+                gravity: DVec2::new(0.0, 500.0) * scale,
+                ..base
+            },
+        ),
+        _ => (
+            "Étincelles",
+            ParticleLayer {
+                shape: ParticleShape::Spark,
+                colors: vec![hex("#FFE08A"), hex("#FFB347"), hex("#FFFFFF")],
+                emitter: Emitter::Point(center),
+                rate: Property::Static(120.0),
+                lifetime: 0.9,
+                speed: 700.0 * scale,
+                size: 14.0 * scale,
+                gravity: DVec2::new(0.0, 900.0) * scale,
+                drag: 0.6,
+                ..base
+            },
+        ),
+    };
+    Layer::new(name, LayerKind::Particles(Box::new(p)))
+}
+
 /// Plage du média (s) affichée par le calque métrage `layer` : du début à la fin du calque,
 /// en temps de calque (= temps du média), calée sur les images à `fps`.
 pub fn footage_range(
@@ -1059,6 +1188,23 @@ mod tests {
         assert_eq!(t.anchor, t.position);
         assert_eq!(c.layers[0].expressions.len(), 3);
         assert_eq!(c.layers[0].effects.len(), 4);
+    }
+
+    #[test]
+    fn particle_presets_are_complete() {
+        let c = comp();
+        for (_, ident) in PARTICLE_PRESETS {
+            let l = particle_layer(&c, ident, Some(kinetik_core::LayerId(4)));
+            assert!(matches!(l.kind, LayerKind::Particles(_)), "{ident}");
+        }
+        let l = particle_layer(&c, "from_layer", Some(kinetik_core::LayerId(4)));
+        let LayerKind::Particles(p) = l.kind else {
+            panic!()
+        };
+        assert_eq!(
+            p.emitter,
+            kinetik_core::Emitter::Layer(kinetik_core::LayerId(4))
+        );
     }
 
     #[test]

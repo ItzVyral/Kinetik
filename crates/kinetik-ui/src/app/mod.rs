@@ -965,6 +965,7 @@ fn menus(ui: &mut egui::Ui, s: &mut State, dock: &mut DockState<Tab>) {
             ] {
                 menu_item(ui, s, a);
             }
+            particles_menu(ui, s);
             ui.separator();
             context::effect_menu(ui, s);
             menu_item(ui, s, Action::ShowEffects);
@@ -2080,7 +2081,29 @@ pub(crate) fn layer_label(kind: &LayerKind) -> &'static str {
         LayerKind::Adjustment => "Ajustement",
         LayerKind::Audio(_) => "Audio",
         LayerKind::Camera(_) => "Caméra",
+        LayerKind::Particles(_) => "Particules",
     }
+}
+
+/// Sous-menu des préréglages de particules (calque ajouté en haut de la pile).
+pub(crate) fn particles_menu(ui: &mut egui::Ui, s: &mut State) {
+    ui.menu_button("Nouvelles particules", |ui| {
+        let source = s
+            .selected_layer()
+            .and_then(|i| s.doc.comp().and_then(|c| c.layers.get(i)?.id));
+        for (label, ident) in edit::PARTICLE_PRESETS {
+            let needs_source = ident == "from_layer";
+            if ui
+                .add_enabled(!needs_source || source.is_some(), egui::Button::new(label))
+                .clicked()
+            {
+                s.add_layer("Nouvelles particules", |c, _| {
+                    edit::particle_layer(c, ident, source)
+                });
+                ui.close();
+            }
+        }
+    });
 }
 
 /// Lance l'application.
