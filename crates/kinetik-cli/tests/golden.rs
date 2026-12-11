@@ -428,3 +428,14 @@ fn time_remap() {
 fn frame_blend() {
     golden("frame-blend", "tests/golden/frame-blend.kinetik", 1.0);
 }
+
+/// Correction colorimétrique (`09-couleur.md`) sur une mire (dégradé de gris, pastilles) :
+/// original, niveaux, courbes, exposition, teinte/saturation, luminosité/contraste.
+#[test]
+fn color_correction() {
+    golden(
+        "color-correction",
+        "tests/golden/color-correction.kinetik",
+        0.0,
+    );
+}

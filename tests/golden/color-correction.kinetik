@@ -1,0 +1,76 @@
+(
+  version: 1,
+  comps: {
+    "mire": (
+      name: "Mire : dégradé de gris et pastilles",
+      size: (320, 60),
+      fps: (30, 1),
+      duration: 1.0,
+      bg: "#000000",
+      layers: [
+        (
+          name: "pastilles",
+          kind: Shape((groups: [
+            (items: [Rect(size: (50.0, 28.0)), Fill(color: "#E8303A")], transform: (position: (30.0, 44.0))),
+            (items: [Rect(size: (50.0, 28.0)), Fill(color: "#F7A41D")], transform: (position: (82.0, 44.0))),
+            (items: [Rect(size: (50.0, 28.0)), Fill(color: "#3BB54A")], transform: (position: (134.0, 44.0))),
+            (items: [Rect(size: (50.0, 28.0)), Fill(color: "#2F7DE1")], transform: (position: (186.0, 44.0))),
+            (items: [Rect(size: (50.0, 28.0)), Fill(color: "#8E44C8")], transform: (position: (238.0, 44.0))),
+            (items: [Rect(size: (50.0, 28.0)), Fill(color: "#F3C9B5")], transform: (position: (290.0, 44.0))),
+          ])),
+        ),
+        (
+          name: "dégradé",
+          kind: Shape((groups: [(items: [
+            Rect(size: (320.0, 28.0)),
+            GradientFill(start: (-160.0, 0.0), end: (160.0, 0.0), stops: [(0.0, "#000000"), (1.0, "#FFFFFF")]),
+          ], transform: (position: (160.0, 14.0)))])),
+        ),
+      ],
+    ),
+    "main": (
+      name: "Correction colorimétrique (09-couleur.md) : original, niveaux, courbes, exposition, teinte/saturation, luminosité/contraste",
+      size: (320, 370),
+      fps: (30, 1),
+      duration: 1.0,
+      bg: "#202024",
+      layers: [
+        (
+          name: "original",
+          kind: Comp("mire"),
+          transform: (anchor: (0.0, 0.0), position: (0.0, 0.0)),
+        ),
+        (
+          name: "Niveaux (40, 215, gamma 1,4)",
+          kind: Comp("mire"),
+          transform: (anchor: (0.0, 0.0), position: (0.0, 62.0)),
+          effects: [Levels(input_black: 40.0, input_white: 215.0, gamma: 1.4)],
+        ),
+        (
+          name: "Courbes (S en RVB, bleu relevé dans les ombres)",
+          kind: Comp("mire"),
+          transform: (anchor: (0.0, 0.0), position: (0.0, 124.0)),
+          effects: [Curves(rgb: [(0.0, 0.0), (0.25, 0.15), (0.75, 0.88), (1.0, 1.0)], blue: [(0.0, 0.12), (1.0, 1.0)])],
+        ),
+        (
+          name: "Exposition +1 stop, gamma 0,9",
+          kind: Comp("mire"),
+          transform: (anchor: (0.0, 0.0), position: (0.0, 186.0)),
+          effects: [Exposure(exposure: 1.0, gamma: 0.9)],
+        ),
+        (
+          name: "Teinte +120°, saturation −40",
+          kind: Comp("mire"),
+          transform: (anchor: (0.0, 0.0), position: (0.0, 248.0)),
+          effects: [HueSaturation(hue: 120.0, saturation: -40.0)],
+        ),
+        (
+          name: "Luminosité −40, contraste +60",
+          kind: Comp("mire"),
+          transform: (anchor: (0.0, 0.0), position: (0.0, 310.0)),
+          effects: [BrightnessContrast(brightness: -40.0, contrast: 60.0)],
+        ),
+      ],
+    ),
+  },
+)
